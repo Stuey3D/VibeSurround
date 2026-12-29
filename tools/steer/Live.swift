@@ -55,7 +55,9 @@ final class Live: ObservableObject { static let shared = Live()
     installed = CA.find(LIVE_UID) != nil
     guard NS == 11, LAY.name == "Atmos 7.1.4" else { note = "Live input needs the Atmos 7.1.4 speaker layout"; return }
     guard let c = CA.find(LIVE_UID) else { note = "The sound card is not installed yet"; return }
+    if CardFeed.can(c) { DispatchQueue.main.async { self.go(e, settings, c) }; return }   // card 2.0: nothing is recorded, nothing to ask
     AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { ok ? self.go(e, settings, c) : (self.note = "macOS is blocking the sound card. System Settings → Privacy & Security → Microphone → turn VibeSurround Settings on, then press Start again") } } }
+  private var feed: CardFeed?
   private var gOut: Gate?   // Core: ONE LISTENER ONLY
   private func openOut(_ o: AudioObjectID, _ k: LiveCore, _ rate: Double) -> OSStatus { Procs.again(); gOut?.open = false; let go = Gate(); gOut = go; return AudioDeviceCreateIOProcIDWithBlock(&pOut, o, nil) { _, _, _, oo, _ in
       let l = UnsafeMutableAudioBufferListPointer(oo); for b in l { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
@@ -83,10 +85,8 @@ final class Live: ObservableObject { static let shared = Live()
     let k = core, rate = CA.rate(o); eng = e; outRate = rate; CA.set(c, kAudioDevicePropertyNominalSampleRate, Double(48000))
     for x in [c, o] { CA.set(x, kAudioDevicePropertyBufferFrameSize, UInt32(LB)) }
     if canTell { _ = teller.start(c, core.path(stereoUp ? 1 : 0) / 48 + core.holds + Double(CA.late(o)) / max(1, rate) * 1000); Thread.sleep(forTimeInterval: 0.15) }
-    let a = AudioDeviceCreateIOProcIDWithBlock(&pIn, c, nil) { _, i, _, oo, _ in
-      for b in UnsafeMutableAudioBufferListPointer(oo) { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
-      let l = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: i)); guard let b = l.first, let m = b.mData, b.mNumberChannels > 0 else { return }
-      let ch = Int(b.mNumberChannels); k.feed(m.assumingMemoryBound(to: Float.self), ch, Int(b.mDataByteSize) / 4 / ch) }
+    feed = CardFeed.can(c) ? CardFeed(c) : nil; if CardFeed.can(c), feed == nil { on = true; stop(); note = "The sound card would not hand over the sound: close Settings and open them again"; return }
+    let a = hear(&pIn, c, k, nil, feed)
     let b = openOut(o, k, rate)
     guard a == noErr, b == noErr, rate > 0, AudioDeviceStart(o, pOut) == noErr, AudioDeviceStart(c, pIn) == noErr else { on = true; stop(); note = "Could not start the sound card (\(a), \(b))"; return }
     link.start(c, o, core); UserDefaults.standard.set(CA.uid(o), forKey: "live.out"); outName = CA.name(o); on = true; note = "Waiting for sound: play something in Apple Music or any player"

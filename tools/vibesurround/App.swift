@@ -80,6 +80,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var oldName = CA.find(LIVE_UID).map { CA.name($0) != CARD_NAME } ?? false   // the card still says "Steer Surround": the panel offers the new one
   @Published var made = ""
   @Published var canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? true   // an older card cannot say how late it is: the panel offers the new one
+  @Published var canShare = CA.find(LIVE_UID).map { CardFeed.can($0) } ?? true   // card 2.0: no microphone icon
   @Published var canWhole = CA.find(LIVE_UID).map { CA.canWhole($0) } ?? true   // card 1.4: no crackle as the volume moves
   private(set) var core = LiveCore(); private var file: RoomFile?, busy = false, again = false, q = DispatchQueue(label: "vibesurround.filters", qos: .userInitiated)
   private var card: AudioObjectID = 0, out: AudioObjectID = 0, pIn: AudioDeviceIOProcID?, pOut: AudioDeviceIOProcID?, tm: Timer?, loud = Date(), teller = Teller(), rate = 0.0, ticks = 0
@@ -121,6 +122,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
       let id = (x.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier; MainActor.assumeIsolated { if id == TUNER { self.back() } } }
     w.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: m) { _ in MainActor.assumeIsolated { self.stopIO(); self.later(1.5) } }
     guard CA.find(LIVE_UID) != nil else { status = "The sound card isn't installed"; return }
+    if let c = CA.find(LIVE_UID), CardFeed.can(c) { reconcile(); return }   // card 2.0: nothing to ask, nothing is recorded
     AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { ok ? self.reconcile() : (self.status = "macOS is blocking the sound card: Privacy & Security → Microphone → turn VibeSurround on, then quit and open it again") } } }
   private func back() { guard yielded else { return }; yielded = false
     if let o = UserDefaults(suiteName: TUNER)?.string(forKey: "live.out").flatMap(CA.find), CA.alive(o), used(o) { out = o; d.set(CA.uid(o), forKey: "out") }; later(0.05) }   // Settings may have moved to other headphones
@@ -146,7 +148,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   private func call(_ o: AudioObjectID) -> Bool { let u = CA.uid(o); guard u.hasSuffix(":output"), let m = CA.find(String(u.dropLast(7)) + ":input") else { return false }
     watch(m, kAudioDevicePropertyDeviceIsRunningSomewhere); return running(m) }
 
-  func reconcile() { defer { if card != 0 { let v = CA.canTell(card); if v != canTell { canTell = v }; let z = CA.canWhole(card); if z != canWhole { canWhole = z }; let w = CA.name(card) != CARD_NAME; if w != oldName { oldName = w } } }
+  func reconcile() { defer { if card != 0 { let v = CA.canTell(card); if v != canTell { canTell = v }; let z = CA.canWhole(card); if z != canWhole { canWhole = z }; let y = CardFeed.can(card); if y != canShare { canShare = y }; let w = CA.name(card) != CARD_NAME; if w != oldName { oldName = w } } }
     let c = CA.find(LIVE_UID); hasCard = c != nil; card = c ?? 0; if card != 0 { watch(card, kAudioDevicePropertyDeviceIsRunningSomewhere) }
     let df = CA.defOut, isCard = card != 0 && df == card
     if isCard || out == 0 { if out == 0 || !CA.all().contains(out) { out = d.string(forKey: "out").flatMap(CA.find) ?? 0 } }
@@ -174,10 +176,8 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
     let m = d.object(forKey: "lastMode") as? Int ?? 1, l = late(m, k.holds)   // before a player opens the card: the delay it is about to have
     canTell = CA.canTell(card); if canTell, teller.start(card, l) { vlog(String(format: "players told: %.0f ms", l)); Thread.sleep(forTimeInterval: 0.15) }   // macOS makes the change before the sound starts
     Procs.again(); let gi = Gate(), go = Gate(); gIn?.open = false; gOut?.open = false; gIn = gi; gOut = go
-    let a = AudioDeviceCreateIOProcIDWithBlock(&pIn, card, nil) { _, i, _, oo, _ in
-      for b in UnsafeMutableAudioBufferListPointer(oo) { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
-      guard gi.open, let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: i)).first, let m = b.mData, b.mNumberChannels > 0 else { return }
-      let ch = Int(b.mNumberChannels); k.feed(m.assumingMemoryBound(to: Float.self), ch, Int(b.mDataByteSize) / 4 / ch) }
+    feed = CardFeed.can(card) ? CardFeed(card) : nil; if CardFeed.can(card), feed == nil { vlog("the card would not hand over the sound"); status = "The sound card would not hand over the sound: quit and open VibeSurround again"; return false }
+    let a = hear(&pIn, card, k, gi, feed); vlog(feed == nil ? "listening to the card's input" : "the card hands us the sound: nothing is recorded")
     let mono = UnsafeMutablePointer<Float>.allocate(capacity: 8192)   // kept for the life of the app: a handful of restarts at most
     let b = AudioDeviceCreateIOProcIDWithBlock(&pOut, out, nil) { _, _, _, oo, _ in
       let l = UnsafeMutableAudioBufferListPointer(oo); for b in l { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }
@@ -186,6 +186,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
       else if n <= 8192 { k.pull(m, mono, 1, n, rt); for i in 0..<n { m[i] = 0.5 * (m[i] + mono[i]) } } }
     guard a == noErr, b == noErr, AudioDeviceStart(card, pIn) == noErr, AudioDeviceStart(out, pOut) == noErr else { vlog("start failed \(a) \(b)"); stopIO(); status = "Could not open \(CA.name(out))"; return false }
     io = .playing; held = false; loud = Date(); clock(); link.start(card, out, k); vlog("volume " + (link.linked ? "linked to the headphones" : "on the card") + (link.isWhole ? ", the card leaves the sound whole" : "")); if resume { resume = false; DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { guard self.io != .off, self.wear.worn != false, self.core.quiet >= 20 || self.io != .playing else { return }; vlog("back on and connected: playing again"); self.goOn() } }; return true }
+  private var feed: CardFeed?
   private var gIn: Gate?, gOut: Gate?, resume = false, bad = 0, lastDry = 0, lastFed = 0, lastPulled = 0, checked = Date(), healed = Date.distantPast
   /** ★ 12-29 once a second: gaps that go on are never left to go on — the sound is started afresh, once a minute at most, and the log says what was wrong */
   private func health() { let dt = -checked.timeIntervalSinceNow; guard dt >= 0.95 else { return }; let dn = core.dry - lastDry, fi = Double(core.fed - lastFed) / dt, po = Double(core.pulled - lastPulled) / dt; lastDry = core.dry; lastFed = core.fed; lastPulled = core.pulled; checked = Date(); bad = dn >= 4 && dt < 3 ? bad + 1 : 0
@@ -220,7 +221,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
     if let b = core.burst { core.burst = nil; vlog(String(format: "LOUDER: the source %.0f → %.0f dB, ours %.0f → %.0f dB · mode %d, volume put back ×%.2f", b.inWas, b.inDB, b.outWas, b.outDB, b.mode, b.gain)) }
     if io == .listening { if sound { wake() } else { idle += 1; if idle > (open ? 300 : 30) { idle = 0; AudioDeviceStop(card, pIn); if running(card) { AudioDeviceStart(card, pIn) } else { io = .asleep; tm?.invalidate(); tm = nil } } }; return }
     if sound { loud = Date(); if !playing { playing = true; say() } } else if Date().timeIntervalSince(loud) > 10 { rest(); return }
-    if !open || ticks % 10 == 0 { if !link.check() { vlog("the card had stopped leaving the sound whole: asked again") }; tell(); if open { say() } }
+    if !open || ticks % 10 == 0 { if !link.check() { vlog("the card had stopped leaving the sound whole: asked again") }; if feed != nil, CardFeed.owner(card) != getpid() { vlog("the card had stopped handing us the sound: starting afresh"); stopIO(); later(0.3); return }; tell(); if open { say() } }
     if open { var r = room; for c in 0..<LCH { r[c] = max(core.roomPk[c], r[c] * 0.8); core.roomPk[c] = 0 }; room = r
       ears = (0..<2).map { let p = core.outPk[$0]; core.outPk[$0] = 0; return max(p, ears[$0] * 0.8) }; core.peakReset(); cut = core.over } }
   /** how late the sound is heard, for players to hold the picture back (Live.tellDelay in Steer) */
@@ -238,7 +239,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var installing = false
   func installer() { guard !installing else { return }; installing = true; status = "Installing the sound card: enter your Mac password"
     CA.installCard { ok in vlog("sound card install: \(ok)"); if !ok { self.installing = false; self.status = "The sound card was not installed"; return }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.installing = false; self.reconcile(); if !self.canTell || !self.canWhole || !self.hasCard { self.status = "The new sound card did not load: restart the Mac" } else { vlog("sound card ready") } } } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.installing = false; self.reconcile(); if !self.canTell || !self.canWhole || !self.canShare || !self.hasCard { self.status = "Restart your Mac to finish installing the sound card" } else { vlog("sound card ready") } } } }
 }
 
 struct Panel: View { @ObservedObject var s = Surround.shared; @ObservedObject var w = RoomWindow.shared; @State var login = SMAppService.mainApp.status == .enabled
@@ -248,7 +249,7 @@ struct Panel: View { @ObservedObject var s = Surround.shared; @ObservedObject va
   var body: some View { VStack(alignment: .leading, spacing: 10) {
     HStack { Text("VibeSurround").font(.title3).bold(); Spacer(); Toggle("", isOn: Binding(get: { s.live }, set: { s.on = $0 })).toggleStyle(.switch).labelsHidden() }
     VStack(alignment: .leading, spacing: 2) { Text(s.status).fixedSize(horizontal: false, vertical: true); if !s.outName.isEmpty { Text(s.outName).foregroundStyle(.secondary) } }
-    if !s.hasCard || !s.canTell || !s.canWhole || s.oldName { Button(s.hasCard ? (!s.canTell ? "Fix video sync (asks for your password)" : !s.canWhole ? "Fix the crackle when the volume moves (asks for your password)" : "Rename the sound card to VibeSurround (asks for your password)") : "Install the sound card (asks for your password)") { s.installer() }.disabled(s.installing) }
+    if !s.hasCard || !s.canTell || !s.canWhole || !s.canShare || s.oldName { Button(s.hasCard ? (!s.canTell ? "Fix video sync (asks for your password)" : !s.canWhole ? "Fix the crackle when the volume moves (asks for your password)" : !s.canShare ? "Take away the microphone icon (asks for your password)" : "Rename the sound card to VibeSurround (asks for your password)") : "Install the sound card (asks for your password)") { s.installer() }.disabled(s.installing) }
     HStack(alignment: .bottom, spacing: 3) { ForEach(0..<LCH, id: \.self) { c in VStack(spacing: 2) { bar(s.room[c], c >= 8 ? .orange : c == 3 ? .purple : .green); Text(["L", "R", "C", "Sub", "Ls", "Rs", "Lb", "Rb", "Tf", "Tf", "Tr", "Tr"][c]).font(.system(size: 11)).fixedSize().foregroundStyle(.secondary) }.frame(width: 20) }
       Spacer(minLength: 4); VStack(spacing: 2) { HStack(spacing: 3) { bar(s.ears[0], s.cut > 0.1 ? .red : .blue); bar(s.ears[1], s.cut > 0.1 ? .red : .blue) }; Text("Ears").font(.system(size: 11)).fixedSize().foregroundStyle(.secondary) } }
     Toggle("Game mode", isOn: Binding(get: { s.game }, set: { s.setGame($0) })).help("The sound arrives sooner. For wired headphones; Bluetooth adds its own delay. Leave it off for music and films")

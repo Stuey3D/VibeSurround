@@ -354,6 +354,46 @@ struct RoomFile: Codable {
 }
 /** ★★★ 12-29 1.28 ONE LISTENER ONLY (Stuart, AirPods off and on again: "broken up and slow … opened the settings it cleaned up, closed … went to shit again"): headphones that vanish can keep our
  *  old callback, and when they come back it pulls beside the new one, each taking half the sound (17 gaps a second; made again on the bench with two). Each callback holds its own gate, shut as it is let go. */
+/* ★★★ 12-29 1.37 NOTHING IS RECORDED (Stuart: "the mic icon itself is annoying ... plus it also hides if an app is genuinely sneakily trying to use the mic"): card 2.0 has no input. It writes
+ *  the sound into memory we made and named to it; the card gives it only to programs signed by us. Layout = SteerShare.h in the card: change both or neither. An older card (its input still
+ *  there) is read as before. Reading starts where its input stood, two buffers behind what the players write, and then goes on without a break: the same sound, the same delay. */
+final class CardFeed { static let F = 16384, HEAD = 4096
+  private let p: UnsafeMutableRawPointer, ch: Int, bytes: Int, buf: UnsafeMutablePointer<Float>, card: AudioObjectID; private var at: Int64 = 0, on = false, epoch: UInt32 = 0; private(set) var jumps = 0, late = 0
+  static func can(_ o: AudioObjectID) -> Bool { var a = CA.addr(0x5353_6872); return o != 0 && AudioObjectHasProperty(o, &a) }   // 'SShr'
+  static func owner(_ o: AudioObjectID) -> Int32 { var a = CA.addr(0x5353_6872), n = UInt32(MemoryLayout<CFString?>.size); var v: Unmanaged<CFString>? = nil; guard AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v) == noErr, let s = v?.takeRetainedValue() else { return 0 }; return Int32(s as String) ?? 0 }
+  static func name(_ o: AudioObjectID, _ s: String) -> OSStatus { var a = CA.addr(0x5353_6872), v = s as CFString; return withUnsafeMutablePointer(to: &v) { AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), $0) } }
+  /** the memory: made by us, named to the card, and the name taken away again at once so nobody else can open it */
+  init?(_ card: AudioObjectID, _ ch: Int = 12, give: ((String) -> OSStatus)? = nil) { self.ch = ch; self.card = card; bytes = Self.HEAD + Self.F * ch * 4; let nm = "/vsr." + String(UInt64.random(in: .min ... .max), radix: 36)
+    let um = umask(0); let fd = vsShmOpen(nm, O_RDWR | O_CREAT | O_EXCL, 0o666); umask(um); guard fd >= 0 else { return nil }; defer { close(fd); shm_unlink(nm) }
+    guard ftruncate(fd, off_t(bytes)) == 0, let m = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), m != MAP_FAILED else { return nil }; p = m; buf = .allocate(capacity: 8192 * ch); buf.initialize(repeating: 0, count: 8192 * ch)
+    let e = give?(nm) ?? Self.name(card, nm); guard e == noErr, p.load(as: UInt32.self) == 0x5653_7368, Int(p.load(fromByteOffset: 12, as: UInt32.self)) == ch, Int(p.load(fromByteOffset: 8, as: UInt32.self)) == Self.F else { return nil } }   // deinit gives the memory back
+  deinit { munmap(p, bytes); buf.deallocate() }
+  private static let perFrame = AudioGetHostClockFrequency() / 48000
+  /** the sound's own thread: the next n frames; `out` = when this turn's output is due */
+  func next(_ n: Int, _ out: UInt64) -> UnsafePointer<Float> { let N = min(n, 8192), zero = { () -> UnsafePointer<Float> in memset(self.buf, 0, N * self.ch * 4); return UnsafePointer(self.buf) }
+    let end = p.load(fromByteOffset: 48, as: Int64.self); OSMemoryBarrier(); let ep = p.load(fromByteOffset: 20, as: UInt32.self); guard end > 0 else { on = false; return zero() }
+    var s = 0.0, h = UInt64(0), g = Float(1), ok = false; for _ in 0..<4 { let a = p.load(fromByteOffset: 16, as: UInt32.self); OSMemoryBarrier(); s = p.load(fromByteOffset: 32, as: Double.self); h = p.load(fromByteOffset: 40, as: UInt64.self); g = p.load(fromByteOffset: 24, as: Float.self); OSMemoryBarrier(); if a & 1 == 0, a == p.load(fromByteOffset: 16, as: UInt32.self) { ok = true; break } }
+    if ok { let want = Int64((s + (Double(out) - Double(h)) / Self.perFrame).rounded()) - Int64(2 * N); if !on || ep != epoch || abs(want - at) > 64 { if on { jumps += 1 }; at = want; epoch = ep; on = true } }   // one clock for both: it never drifts, so out by more than a hair is a restart
+    guard on else { return zero() }; let a = at; at += Int64(N); guard a >= 0 else { return zero() }
+    guard a + Int64(N) <= end, a >= end - Int64(Self.F - N) else { if a + Int64(N) > end { late += 1 }; return zero() }
+    let q = (p + Self.HEAD).assumingMemoryBound(to: Float.self), i = Int(a % Int64(Self.F)), f = min(N, Self.F - i); memcpy(buf, q + i * ch, f * ch * 4); if f < N { memcpy(buf + f * ch, q, (N - f) * ch * 4) }
+    if g != 1 { vDSP_vsmul(buf, 1, &g, buf, 1, vDSP_Length(N * ch)) }; return UnsafePointer(buf) } }
+/** the one ear on the card, for the menu app, Settings and the tests: the memory when the card gives it, else its input as before. Silence is played into the card, which keeps its clock going. */
+func hear(_ p: inout AudioDeviceIOProcID?, _ card: AudioObjectID, _ k: LiveCore, _ g: Gate?, _ f: CardFeed?) -> OSStatus { AudioDeviceCreateIOProcIDWithBlock(&p, card, nil) { _, i, _, oo, ot in
+    let o = UnsafeMutableAudioBufferListPointer(oo); for b in o { if let m = b.mData { memset(m, 0, Int(b.mDataByteSize)) } }; if let g, !g.open { return }
+    if let f { guard let b = o.first, b.mNumberChannels > 0 else { return }; let n = min(8192, Int(b.mDataByteSize) / 4 / Int(b.mNumberChannels)); k.feed(f.next(n, ot.pointee.mHostTime), 12, n); return }
+    guard let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: i)).first, let m = b.mData, b.mNumberChannels > 0 else { return }
+    let ch = Int(b.mNumberChannels); k.feed(m.assumingMemoryBound(to: Float.self), ch, Int(b.mDataByteSize) / 4 / ch) } }
+/** shm_open takes its mode as a C variable argument, which Swift will not call */
+private func vsShmOpen(_ n: String, _ f: Int32, _ m: mode_t) -> Int32 { typealias Fn = @convention(c) (UnsafePointer<CChar>, Int32, Int, Int, Int, Int, Int, Int, Int) -> Int32
+  guard let s = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open") else { return -1 }; let o = unsafeBitCast(s, to: Fn.self)
+  #if arch(arm64)
+  return o(n, f, 0, 0, 0, 0, 0, 0, Int(m))   // Apple silicon: variable arguments go on the stack
+  #else
+  return o(n, f, Int(m), 0, 0, 0, 0, 0, 0)
+  #endif
+}
+
 final class Gate { var open = true }
 /** let a callback go: gate first, then the device; what the device would not let go is tried again later */
 enum Procs { private static var left = [(AudioObjectID, AudioDeviceIOProcID)]()
