@@ -24,10 +24,6 @@ func decide(on: Bool, yielded: Bool, card: Bool, defIsCard: Bool, defUsed: Bool,
  *  the sound as they go on or off the head. */
 func picked(running: Bool, defIsOut: Bool, sinceTook: Double, sinceWear: Double) -> Bool { running && defIsOut && sinceTook > 1 && sinceWear > 3 }
 
-/** what happened, for finding faults: Application Support/VibeSurround/log.txt, the last ~200 KB */
-func vlog(_ t: String) { let u = Rooms.home.appendingPathComponent("log.txt"), f = DateFormatter(); f.dateFormat = "dd/MM HH:mm:ss.SSS"; let l = Data((f.string(from: Date()) + "  " + t + "\n").utf8)
-  if let n = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? Int, n > 200_000 { try? FileManager.default.removeItem(at: u) }
-  if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(l); try? h.close() } else { try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? l.write(to: u) } }
 /* ★★ 12-27 TAKEN OFF = PAUSE (Stuart: "our app blocks the airpods so removing them from my head doesnt auto pause"): macOS pauses only when the AirPods are the
  *  chosen output, and now that is our card. The headphones' motion sensors come and go with the head (to be proven: the log says); we pause the player and
  *  start it again when they are back on. */
@@ -53,8 +49,13 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   @Published var playing = false
   var open = false
   @Published var vol: Double { didSet { d.set(vol, forKey: "vol"); lev() } }
-  @Published var avol = UserDefaults.standard.object(forKey: "avol") as? Double ?? 0 { didSet { d.set(avol, forKey: "avol"); lev() } }   // films and Atmos; vol = stereo. 0: his tuning is the default (12-29)
+  @Published var avol = UserDefaults.standard.object(forKey: "avol") as? Double ?? 0 { didSet { d.set(avol, forKey: "avol"); lev(); if !switching { trims[who.id] = avol; d.set(trims, forKey: "trims") } } }   // films and Atmos; vol = stereo. 0: his tuning is the default (12-29)
   @Published var dlg = UserDefaults.standard.object(forKey: "dlg") as? Double ?? LiveSpectra.DLG { didSet { d.set(dlg, forKey: "dlg"); refilter() } }   // the centre speaker in films and Atmos
+  /** ★★ 12-29 each app's own trim for films and Atmos (WhoPlays, Core.swift): the slider shows and moves the one that plays */
+  private var trims = UserDefaults.standard.dictionary(forKey: "trims") as? [String: Double] ?? [WhoPlays.MUSIC: UserDefaults.standard.object(forKey: "avol") as? Double ?? 0], switching = false
+  private let who = WhoPlays(UserDefaults.standard.string(forKey: "player") ?? WhoPlays.MUSIC)
+  @Published private(set) var playerName = WhoPlays.name(UserDefaults.standard.string(forKey: "player") ?? WhoPlays.MUSIC)
+  private func ask() { guard who.look(card) else { return }; let v = WhoPlays.trim(trims, who.id); d.set(who.id, forKey: "player"); d.set(trims, forKey: "trims"); playerName = WhoPlays.name(who.id); vlog(String(format: "playing: %@ · its trim %+.0f dB", playerName, v)); switching = true; avol = v; switching = false }
   func lev() { core.level(vol, surround: avol) }
   @Published var away = UserDefaults.standard.object(forKey: "away") as? Double ?? 10 { didSet { d.set(away, forKey: "away"); refilter() } }
   @Published var solid = UserDefaults.standard.object(forKey: "solid") as? Bool ?? true { didSet { d.set(solid, forKey: "solid"); core.solid = solid } }
@@ -101,7 +102,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
     q.async { let x = f.sur.spectra(b, h, clear: true, away: w, voice: av, vroom: ar, dlg: dl), y = f.st.spectra(s, sh, clear: false, up: true, voice: vo, vroom: vr); k.set(x, y); DispatchQueue.main.async { self.busy = false; if self.again { self.again = false; self.refilter() } } } }
   /** the sliders as they stand in Settings; only what moved, so the filters are made once */
   func take(_ s: Sliders) { func p<T: Equatable>(_ k: ReferenceWritableKeyPath<Surround, T>, _ v: T) { if self[keyPath: k] != v { self[keyPath: k] = v } }
-    p(\.vol, s.vol); p(\.avol, s.avol); p(\.bass, s.bass); p(\.highs, s.highs); p(\.sbass, s.sbass); p(\.shighs, s.shighs); p(\.away, s.away); p(\.vroom, s.vroom); p(\.avroom, s.avroom); p(\.dlg, s.dlg); p(\.stereoUp, s.stereoUp); p(\.solid, s.solid); p(\.voices, s.voices); p(\.avoices, s.avoices) }
+    p(\.vol, s.vol); p(\.bass, s.bass); p(\.highs, s.highs); p(\.sbass, s.sbass); p(\.shighs, s.shighs); p(\.away, s.away); p(\.vroom, s.vroom); p(\.avroom, s.avroom); p(\.dlg, s.dlg); p(\.stereoUp, s.stereoUp); p(\.solid, s.solid); p(\.voices, s.voices); p(\.avoices, s.avoices) }
   /** ★ 12-29 for the room picture (RoomWindow.swift): where the speakers stand, and how many frames ago what is heard now went past (the upmix writes its own later) */
   var place: RoomPlace { RoomPlace(file?.about ?? "") }
   var heardLag: Int { Int(late(core.mode, core.holds) * 48 - (core.mode == 1 ? core.path(1) - core.path(0) : 0)) }
@@ -113,7 +114,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
     f.vol = vol; f.avol = avol; f.dlg = dlg; f.stereoUp = stereoUp; f.big = true; f.bass = bass; f.highs = highs; f.sbass = sbass; f.shighs = shighs; do { try f.write(Rooms.now) } catch { status = "Could not open the room: \(error.localizedDescription)"; return }
     if ProcessInfo.processInfo.environment["VS_ROOMS"] == nil, let t = UserDefaults(suiteName: TUNER) { t.set(f.about, forKey: "steer.settings"); if let h = f.head { t.set(h, forKey: "steer.head"); let k = "steer.ypaoRoomCurves.Atmos 7.1.4." + h; if let c = f.curves { t.set(c, forKey: k) } else { t.set([[Double]](), forKey: k) } }; if let c = f.centre { t.set(c, forKey: "live.stereoCentre") } }   // Settings opens on the same room
     vlog("room: \(n ?? Rooms.UNS)"); newRoom() }
-  func newRoom() { listRooms(); guard let f = RoomFile.read(Rooms.now) else { return }; file = nil; vol = trimmed(f.vol, TRIM0); avol = trimmed(f.avol ?? avol, 0); stereoUp = f.stereoUp; bass = f.big ? f.bass : 0; highs = f.big ? f.highs : 0; sbass = f.sbass; shighs = f.shighs ?? shighs; voices = f.voices ?? voices; vroom = f.vroom ?? vroom; avoices = f.avoices ?? avoices; avroom = f.avroom ?? avroom; dlg = f.dlg ?? dlg; if let v = f.solid { solid = v }; if let v = f.away { away = v }; take(f) }
+  func newRoom() { listRooms(); guard let f = RoomFile.read(Rooms.now) else { return }; file = nil; vol = trimmed(f.vol, TRIM0); stereoUp = f.stereoUp; bass = f.big ? f.bass : 0; highs = f.big ? f.highs : 0; sbass = f.sbass; shighs = f.shighs ?? shighs; voices = f.voices ?? voices; vroom = f.vroom ?? vroom; avoices = f.avoices ?? avoices; avroom = f.avroom ?? avroom; dlg = f.dlg ?? dlg; if let v = f.solid { solid = v }; if let v = f.away { away = v }; take(f) }
 
   func start() { watch(SYS, kAudioHardwarePropertyServiceRestarted)
     watch(SYS, kAudioHardwarePropertyDefaultOutputDevice); watch(SYS, kAudioHardwarePropertyDevices)
@@ -210,7 +211,7 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
   /** ten quiet seconds: let the headphones (and the Mac) rest. A player holding the card open in silence: keep one ear on the card only */
   private func rest() { AudioDeviceStop(out, pOut); AudioDeviceStop(card, pIn); playing = false; room = room.map { _ in 0 }; ears = [0, 0]
     if running(card) { AudioDeviceStart(card, pIn); io = .listening } else { io = .asleep; tm?.invalidate(); tm = nil }; say() }
-  private func wake() { guard io == .asleep || io == .listening else { return }; if io == .asleep { AudioDeviceStart(card, pIn) }
+  private func wake() { guard io == .asleep || io == .listening else { return }; if io == .asleep { AudioDeviceStart(card, pIn) }; ask()
     if AudioDeviceStart(out, pOut) != noErr { stopIO(); later(0.5); return }; io = .playing; loud = Date(); clock(); say() }
   private let wear = Wear(); private var pausedAt: Date?, scripted = [String](), held = false
   private func goOn() { if let p = pausedAt, Date().timeIntervalSince(p) < 3600 { if scripted.isEmpty { _ = Player.command(true) } else { _ = Player.script(true, scripted) } }; pausedAt = nil }
@@ -223,9 +224,9 @@ enum Player { static let send: (@convention(c) (UInt32, CFDictionary?) -> Bool)?
           vlog("could not pause it: silent until they are back on"); self.held = true; AudioDeviceStop(self.out, self.pOut); self.status = "Headphones off: muted" } } }
     else { if held { held = false; if io == .playing { AudioDeviceStart(out, pOut) }; say() }
       if core.quiet >= 20 || io != .playing { goOn() }; pausedAt = nil } }
-  private var idle = 0
+  private var idle = 0, hadSound = false
   private var dryTold = 0, jumpTold = 0, flipTold = 0
-  private func tick() { ticks += 1; let sound = core.quiet < 20; if io == .playing { health(); if io == .off { return } }
+  private func tick() { ticks += 1; let sound = core.quiet < 20; if sound, io == .playing, !hadSound || ticks % (open ? 10 : 4) == 0 { ask() }; hadSound = sound;   // 2.4 ms a look: as sound begins, then every 4 s if io == .playing { health(); if io == .off { return } }
     if core.dry != dryTold || core.jumps != jumpTold { if sound || core.jumps != jumpTold { vlog(String(format: "sound ran dry ×%d, jumped ×%d · cushion now +%.0f ms, %.0f ms held", core.dry - dryTold, core.jumps - jumpTold, core.extra / 48, core.fillMs)) }; dryTold = core.dry; jumpTold = core.jumps }
     if core.flips != flipTold { let f = core.flip, n = ["surround", "stereo upmixed", "stereo as it is"]; vlog(String(format: "%@ → %@ ×%d (fronts %.0f dB, the others %.0f dB)", n[f.from], n[f.to], core.flips - flipTold, 20 * log10(max(f.front, 1e-6)), 20 * log10(max(f.others, 1e-6)))); flipTold = core.flips }
     if let b = core.burst { core.burst = nil; vlog(String(format: "LOUDER: the source %.0f → %.0f dB, ours %.0f → %.0f dB · mode %d, volume put back ×%.2f", b.inWas, b.inDB, b.outWas, b.outDB, b.mode, b.gain)) }
@@ -271,7 +272,7 @@ struct Panel: View { @ObservedObject var s = Surround.shared; @ObservedObject va
       Picker("Stereo", selection: $s.stereoUp) { Text("7.1.4 Upmix").tag(true); Text("Passthrough").tag(false) }.pickerStyle(.segmented).labelsHidden()
       if s.stereoUp { slide("Bass", $s.sbass, 0...8, 0.5); slide("Treble", $s.shighs, 0...8, 0.5); slide("Volume Trim", Binding(get: { s.vol - TRIM0 }, set: { s.vol = $0 + TRIM0 }), TRIMS, 1) } else { Text("The original, untouched").font(.callout).foregroundStyle(.secondary) }
       Divider()
-      head("Multichannel").help("Atmos, 7.1 and 5.1: films and Atmos music"); slide("Bass", $s.bass, 0...8, 0.5); slide("Treble", $s.highs, 0...8, 0.5); slide("Dialogue", $s.dlg, -6...8, 0.5).help("The centre speaker, where most speech in a film is"); slide("Volume Trim", $s.avol, TRIMS, 1) }.disabled(s.yielded)
+      head("Multichannel").help("Atmos, 7.1 and 5.1: films and Atmos music"); slide("Bass", $s.bass, 0...8, 0.5); slide("Treble", $s.highs, 0...8, 0.5); slide("Dialogue", $s.dlg, -6...8, 0.5).help("The centre speaker, where most speech in a film is"); slide("Volume Trim", $s.avol, TRIMS, 1); Text("This trim is for \(s.playerName). Each app keeps its own").font(.caption).foregroundStyle(.secondary) }.disabled(s.yielded)
     Divider()
     head("App options")
     Toggle("Open at login", isOn: Binding(get: { login }, set: { v in try? v ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister(); login = SMAppService.mainApp.status == .enabled }))
@@ -290,6 +291,7 @@ final class Boss: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ n: Notification) { let e = ProcessInfo.processInfo.environment
     if let i = e["VS_IN"], let o = e["VS_OUT"], let r = e["VS_ROOM"] { MainActor.assumeIsolated { renderTest(i, o, r) }; exit(0) }
     if e["VS_LOGIC"] != nil { logicTest(); exit(0) }
+    if e["VS_WHO"] != nil { let w = WhoPlays(""), c = CA.find(LIVE_UID) ?? 0, t = Date(); let a = w.look(c), t1 = Date(); for _ in 0..<100 { _ = w.look(c) }; print("card", c, "changed", a, "player", w.id, WhoPlays.name(w.id), String(format: "first %.1f ms, then %.2f ms each", t1.timeIntervalSince(t) * 1000, Date().timeIntervalSince(t1) * 10)); exit(0) }   // test: reads only
     if e["VS_PICK"] != nil, e["VS_ROOMS"] != nil { MainActor.assumeIsolated { let s = Surround.shared; s.listRooms(); s.sbass = 5.5; s.vol = 7; s.stereoUp = false; for n in [""] + s.roomNames + [nil, ""] as [String?] { s.pick(n); let f = RoomFile.read(Rooms.now), w = Rooms.open(n)   // test: every room from the menu
       print(f?.sur.fir == w?.sur.fir && f?.st.fir == w?.st.fir && s.roomName == n && s.sbass == 5.5 && s.vol == 7 && !s.stereoUp && s.away == (w?.away ?? -1) && f?.head == w?.head ? "PICK ok  " : "PICK BAD ", n ?? Rooms.UNS, s.away, f?.head ?? "-") } }; exit(0) }
     if let o = e["VS_SNAP"] { MainActor.assumeIsolated { let s = Surround.shared; snap(Panel(), 370, o + "-on.png"); s.stereoUp = false; snap(Panel(), 370, o + "-pass.png", dark: false) }; exit(0) }
@@ -307,6 +309,9 @@ final class Boss: NSObject, NSApplicationDelegate {
   ob.frameLength = AVAudioFrameCount(w); print(String(format: "%.2f %% of a core, gaps %d, jumps %d", Date().timeIntervalSince(t1) / (Double(n) / 48000) * 100, k.dry, k.jumps))
   if let g = try? AVAudioFile(forWriting: URL(fileURLWithPath: o), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]) { try? g.write(from: ob) } }
 func logicTest() {
+  let M = WhoPlays.MUSIC, T = "com.apple.TV"; for (n, a, w) in [("a film starts after Music", WhoPlays.choose([M, T], [M], M), T), ("both go on", WhoPlays.choose([M, T], [M, T], T), T), ("the film ends, Music is left", WhoPlays.choose([M], [M, T], T), M), ("nobody plays", WhoPlays.choose([], [M], M), M),
+    ("Safari's helper", WhoPlays.face("com.apple.WebKit.GPU"), "com.apple.Safari"), ("Chrome's helper", WhoPlays.face("com.google.Chrome.helper"), "com.google.Chrome")] { print(a == w ? "ok  " : "BAD ", n, a) }
+  for (n, a, w) in [("Music starts at 0", WhoPlays.trim([:], M), 0.0), ("a film app at -8", WhoPlays.trim([:], T), -8), ("its own once set", WhoPlays.trim([T: -6], T), -6), ("Music untouched by it", WhoPlays.trim([T: -6], M), 0)] { print(a == w ? "ok  " : "BAD ", n, a) }
   for (n, v, w) in [("he picks them", picked(running: true, defIsOut: true, sinceTook: 60, sinceWear: 60), true), ("we just took over", picked(running: true, defIsOut: true, sinceTook: 0.2, sinceWear: 60), false), ("just put on", picked(running: true, defIsOut: true, sinceTook: 60, sinceWear: 1), false), ("another output", picked(running: true, defIsOut: false, sinceTook: 60, sinceWear: 60), false), ("they just connected", picked(running: false, defIsOut: true, sinceTook: 60, sinceWear: 60), false)] { print(v == w ? "ok  " : "BAD ", "pick:", n) }
   func t(_ n: String, _ a: Act, _ w: Act) { print(a == w ? "ok  " : "BAD ", n, a) }
   func D(on: Bool = true, y: Bool = false, card: Bool = true, dc: Bool, du: Bool = false, dcall: Bool = false, oa: Bool = true, ou: Bool = true, oc: Bool = false) -> Act { decide(on: on, yielded: y, card: card, defIsCard: dc, defUsed: du, defCall: dcall, outAlive: oa, outUsed: ou, outCall: oc) }

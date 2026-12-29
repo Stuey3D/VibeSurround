@@ -16,6 +16,8 @@
 	<true/>
 	<key>live.clear1</key>
 	<true/>
+	<key>live.dlg</key>
+	<real>2.0</real>
 	<key>live.highs</key>
 	<real>3.0</real>
 	<key>live.nolim</key>
@@ -51,7 +53,7 @@
 	<key>steer.match</key>
 	<true/>
 	<key>steer.settings</key>
-	<string>Steer settings — saved
+	<string>VibeSurround room
 L  x -2.13  y +0.00  z +2.15   az -45° el +0° 3.03 m   level +0.0 dB   delay 0.0 ms
 R  x +2.13  y +0.00  z +2.15   az +45° el +0° 3.03 m   level -0.0 dB   delay 0.0 ms
 C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.5 dB   delay 0.1 ms
@@ -64,20 +66,20 @@ Rtf  x +0.95  y +1.34  z +0.95   az +45° el +45° 1.90 m   level +1.0 dB   dela
 Ltr  x -0.95  y +1.34  z -0.95   az -135° el +45° 1.90 m   level +2.5 dB   delay 3.3 ms
 Rtr  x +0.95  y +1.34  z -0.95   az +135° el +45° 1.90 m   level +2.5 dB   delay 3.3 ms
 L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lb aim at me · Rb aim at me · Ltf aim at me · Rtf aim at me · Ltr aim at me · Rtr aim at me · dispersion BMR wide, treble beaming
-room tail off -20.0 dB, RT60 0.30 s
+room tail on -30.0 dB, RT60 0.10 s
 heights ambience strict · decorrelated on · steady on · LFE in ours on · loudness match on · layout 5.1.2
-crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on (all but the heights) · height cue 100 % · front air +3.0 dB · YPAO EQ on · mid fill 125 %
+crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on (all but the heights) · height cue 100 % · front air +3.0 dB · YPAO EQ on · mid fill 100 %
 spread limit 100 % heights 100 %
 doubled guitars in front off
 top sparkle +5.0 dB
 height scramble short
 sides and rears as the fill
-dip fill +5.0 dB wide only
+dip fill +5.0 dB everything
 surfaces -3.0 -1.0 -8.0 -6.0 -1.0 decay from surfaces
 seat 1.40 m from back wall, 2.25 m from left wall, ear 1.10 m
 head KEMAR · speakers Atmos 7.1.4 · tone cal KEMAR
-centre speaker off (into the fronts) · full range
-sub on +7.5 dB · reflections on -5.9 dB · room 4.5 × 4.5 × 2.5 m · level ours +0.2 dB · Apple +0.0 dB blend 0.00 preset 1</string>
+centre speaker on · full range
+sub on +7.0 dB · reflections on -6.0 dB · room 4.5 × 4.5 × 2.5 m · level ours +0.2 dB · Apple +0.0 dB blend 0.00 preset 1</string>
 	<key>steer.speakerLayout</key>
 	<string>Atmos 7.1.4</string>
 	<key>steer.ypaoRoomCurves.Atmos 7.1.4.KEMAR</key>
@@ -86,120 +88,90 @@ sub on +7.5 dB · reflections on -5.9 dB · room 4.5 × 4.5 × 2.5 m · level ou
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>0.0</real>
-			<real>0.4455674886703491</real>
-			<real>1.1930298805236816</real>
-			<real>1.290970802307129</real>
-			<real>0.43350517749786377</real>
-			<real>-0.7161403894424438</real>
-			<real>-0.9898459315299988</real>
-			<real>-0.3836672306060791</real>
-			<real>-0.041766390204429626</real>
-			<real>0.34731024503707886</real>
-			<real>1.1687270402908325</real>
-			<real>1.434087872505188</real>
-			<real>0.8629237413406372</real>
-			<real>-0.4316811263561249</real>
-			<real>-1.034688949584961</real>
-			<real>-0.08791390061378479</real>
-			<real>0.49029260873794556</real>
-			<real>0.17847919464111328</real>
-			<real>0.06961557269096375</real>
-			<real>-0.031005948781967163</real>
-			<real>-0.21081265807151794</real>
-			<real>-0.10470014810562134</real>
-			<real>-0.062393918633461</real>
-			<real>-0.14909113943576813</real>
-			<real>-0.08637035638093948</real>
+			<real>0.42826688289642334</real>
+			<real>1.14028000831604</real>
+			<real>1.2220056056976318</real>
+			<real>0.39432764053344727</real>
+			<real>-0.7058759331703186</real>
+			<real>-0.9661868214607239</real>
+			<real>-0.3818883001804352</real>
+			<real>-0.047995567321777344</real>
+			<real>0.34482213854789734</real>
+			<real>1.147275686264038</real>
+			<real>1.3909928798675537</real>
+			<real>0.840337336063385</real>
+			<real>-0.4012264907360077</real>
+			<real>-0.9945513606071472</real>
+			<real>-0.0935121476650238</real>
+			<real>0.4635908603668213</real>
+			<real>0.1658988893032074</real>
+			<real>0.060657016932964325</real>
+			<real>-0.03350460156798363</real>
+			<real>-0.19975677132606506</real>
+			<real>-0.09879549592733383</real>
+			<real>-0.060905784368515015</real>
+			<real>-0.140385240316391</real>
+			<real>-0.08027423918247223</real>
 			<real>0.0</real>
 		</array>
 		<array>
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>0.0</real>
-			<real>0.44556745886802673</real>
-			<real>1.193029761314392</real>
-			<real>1.290970802307129</real>
-			<real>0.43350517749786377</real>
-			<real>-0.7161403894424438</real>
-			<real>-0.9898459315299988</real>
-			<real>-0.3836672306060791</real>
-			<real>-0.041766390204429626</real>
-			<real>0.34731024503707886</real>
-			<real>1.1687270402908325</real>
-			<real>1.434087872505188</real>
-			<real>0.8629236221313477</real>
-			<real>-0.43168115615844727</real>
-			<real>-1.034688949584961</real>
-			<real>-0.08791390061378479</real>
-			<real>0.49029260873794556</real>
-			<real>0.17847919464111328</real>
-			<real>0.06961555778980255</real>
-			<real>-0.03100595250725746</real>
-			<real>-0.21081265807151794</real>
-			<real>-0.10470014810562134</real>
-			<real>-0.062393918633461</real>
-			<real>-0.14909113943576813</real>
-			<real>-0.08637035638093948</real>
+			<real>0.42826688289642334</real>
+			<real>1.14028000831604</real>
+			<real>1.2220056056976318</real>
+			<real>0.39432764053344727</real>
+			<real>-0.7058759331703186</real>
+			<real>-0.9661868214607239</real>
+			<real>-0.3818883001804352</real>
+			<real>-0.047995567321777344</real>
+			<real>0.34482213854789734</real>
+			<real>1.147275686264038</real>
+			<real>1.3909928798675537</real>
+			<real>0.840337336063385</real>
+			<real>-0.4012264907360077</real>
+			<real>-0.9945513606071472</real>
+			<real>-0.0935121476650238</real>
+			<real>0.4635908603668213</real>
+			<real>0.1658988893032074</real>
+			<real>0.06065702065825462</real>
+			<real>-0.033504605293273926</real>
+			<real>-0.19975677132606506</real>
+			<real>-0.09879549592733383</real>
+			<real>-0.06090577319264412</real>
+			<real>-0.140385240316391</real>
+			<real>-0.08027423173189163</real>
 			<real>0.0</real>
 		</array>
 		<array>
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>0.0</real>
-			<real>-0.12180333584547043</real>
-			<real>-0.1232101321220398</real>
-			<real>1.1189897060394287</real>
-			<real>1.8504616022109985</real>
-			<real>0.164761483669281</real>
-			<real>-0.6994723677635193</real>
-			<real>0.2817007899284363</real>
-			<real>0.46361297369003296</real>
-			<real>0.300580233335495</real>
-			<real>0.6447892189025879</real>
-			<real>0.5891173481941223</real>
-			<real>0.09278875589370728</real>
-			<real>-0.643391489982605</real>
-			<real>-0.5663551092147827</real>
-			<real>0.16394852101802826</real>
-			<real>0.28741255402565</real>
-			<real>0.1375366747379303</real>
-			<real>-0.0898747444152832</real>
-			<real>-0.22904673218727112</real>
-			<real>0.0005435347557067871</real>
-			<real>0.28156086802482605</real>
-			<real>0.3912162184715271</real>
-			<real>0.30318090319633484</real>
-			<real>0.09522248804569244</real>
-			<real>0.0</real>
-		</array>
-		<array>
-			<real>0.0</real>
-			<real>0.0</real>
-			<real>0.0</real>
-			<real>1.0</real>
-			<real>2.4619576930999756</real>
-			<real>1.821189045906067</real>
-			<real>0.004072904586791992</real>
-			<real>-0.39396631717681885</real>
-			<real>0.2906944751739502</real>
-			<real>0.49886566400527954</real>
-			<real>0.14627382159233093</real>
-			<real>-0.15791887044906616</real>
-			<real>-0.07244823127985</real>
-			<real>0.2068030834197998</real>
-			<real>0.11202923953533173</real>
-			<real>-0.1430366486310959</real>
-			<real>-0.2914550006389618</real>
-			<real>-0.2757861316204071</real>
-			<real>0.0018682554364204407</real>
-			<real>0.22753965854644775</real>
-			<real>0.2905920147895813</real>
-			<real>0.33355510234832764</real>
-			<real>0.2826181650161743</real>
-			<real>0.21252115070819855</real>
-			<real>0.21006828546524048</real>
-			<real>0.13941669464111328</real>
-			<real>0.03291099891066551</real>
+			<real>-0.12187599390745163</real>
+			<real>-0.12548425793647766</real>
+			<real>1.1146594285964966</real>
+			<real>1.8597508668899536</real>
+			<real>0.19536665081977844</real>
+			<real>-0.6848015785217285</real>
+			<real>0.24959298968315125</real>
+			<real>0.4300556778907776</real>
+			<real>0.2933443784713745</real>
+			<real>0.6348024606704712</real>
+			<real>0.573820173740387</real>
+			<real>0.09880942106246948</real>
+			<real>-0.6021968126296997</real>
+			<real>-0.5369874238967896</real>
+			<real>0.153471440076828</real>
+			<real>0.27056705951690674</real>
+			<real>0.13133661448955536</real>
+			<real>-0.07898355275392532</real>
+			<real>-0.2085595428943634</real>
+			<real>0.0024876073002815247</real>
+			<real>0.26094338297843933</real>
+			<real>0.36207181215286255</real>
+			<real>0.2805842459201813</real>
+			<real>0.08819900453090668</real>
 			<real>0.0</real>
 		</array>
 		<array>
@@ -207,89 +179,119 @@ sub on +7.5 dB · reflections on -5.9 dB · room 4.5 × 4.5 × 2.5 m · level ou
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>1.0</real>
-			<real>2.4619576930999756</real>
-			<real>1.821189045906067</real>
-			<real>0.004072904586791992</real>
-			<real>-0.39396631717681885</real>
-			<real>0.2906944751739502</real>
-			<real>0.49886566400527954</real>
-			<real>0.14627383649349213</real>
-			<real>-0.15791887044906616</real>
-			<real>-0.0724482461810112</real>
-			<real>0.206803098320961</real>
-			<real>0.11202925443649292</real>
-			<real>-0.1430366486310959</real>
-			<real>-0.2914550006389618</real>
-			<real>-0.2757861316204071</real>
-			<real>0.0018682554364204407</real>
-			<real>0.22753965854644775</real>
-			<real>0.2905920147895813</real>
-			<real>0.33355510234832764</real>
-			<real>0.2826181650161743</real>
-			<real>0.21252113580703735</real>
-			<real>0.21006827056407928</real>
-			<real>0.13941669464111328</real>
-			<real>0.03291100263595581</real>
+			<real>2.4381611347198486</real>
+			<real>1.7787208557128906</real>
+			<real>-0.0014750361442565918</real>
+			<real>-0.38254252076148987</real>
+			<real>0.2728973627090454</real>
+			<real>0.4729321300983429</real>
+			<real>0.138158917427063</real>
+			<real>-0.1465192586183548</real>
+			<real>-0.06619670987129211</real>
+			<real>0.1930028796195984</real>
+			<real>0.10437098145484924</real>
+			<real>-0.1298551857471466</real>
+			<real>-0.26940369606018066</real>
+			<real>-0.2590019702911377</real>
+			<real>0.0025696903467178345</real>
+			<real>0.21473819017410278</real>
+			<real>0.2704615294933319</real>
+			<real>0.30917277932167053</real>
+			<real>0.2621583342552185</real>
+			<real>0.19704154133796692</real>
+			<real>0.19514425098896027</real>
+			<real>0.12999176979064941</real>
+			<real>0.0308345016092062</real>
 			<real>0.0</real>
 		</array>
 		<array>
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>0.0</real>
-			<real>0.7657383680343628</real>
-			<real>1.7015438079833984</real>
-			<real>0.8442482352256775</real>
-			<real>-0.8738217353820801</real>
-			<real>-1.2469747066497803</real>
-			<real>-0.5869052410125732</real>
-			<real>-0.3381490409374237</real>
-			<real>-0.444472074508667</real>
-			<real>-0.3449213206768036</real>
-			<real>0.023433662950992584</real>
-			<real>0.3350961208343506</real>
-			<real>0.6751543879508972</real>
-			<real>1.1014152765274048</real>
-			<real>0.9896180033683777</real>
-			<real>0.4546965956687927</real>
-			<real>-0.029877230525016785</real>
-			<real>-0.23711098730564117</real>
-			<real>0.0060250163078308105</real>
-			<real>0.32142964005470276</real>
-			<real>0.35994964838027954</real>
-			<real>0.3801400661468506</real>
-			<real>0.4780547022819519</real>
-			<real>0.4226233661174774</real>
-			<real>0.1595287173986435</real>
+			<real>1.0</real>
+			<real>2.4381611347198486</real>
+			<real>1.7787208557128906</real>
+			<real>-0.0014750361442565918</real>
+			<real>-0.38254258036613464</real>
+			<real>0.272897332906723</real>
+			<real>0.4729321599006653</real>
+			<real>0.138158917427063</real>
+			<real>-0.1465192586183548</real>
+			<real>-0.06619670987129211</real>
+			<real>0.1930028796195984</real>
+			<real>0.10437098145484924</real>
+			<real>-0.1298551857471466</real>
+			<real>-0.26940369606018066</real>
+			<real>-0.2590019702911377</real>
+			<real>0.0025697052478790283</real>
+			<real>0.21473819017410278</real>
+			<real>0.2704615294933319</real>
+			<real>0.30917277932167053</real>
+			<real>0.2621583342552185</real>
+			<real>0.19704154133796692</real>
+			<real>0.19514425098896027</real>
+			<real>0.12999176979064941</real>
+			<real>0.0308345016092062</real>
 			<real>0.0</real>
 		</array>
 		<array>
 			<real>0.0</real>
 			<real>0.0</real>
 			<real>0.0</real>
-			<real>0.7657383680343628</real>
-			<real>1.7015438079833984</real>
-			<real>0.8442482352256775</real>
-			<real>-0.8738217353820801</real>
-			<real>-1.2469747066497803</real>
-			<real>-0.5869052410125732</real>
-			<real>-0.3381490409374237</real>
-			<real>-0.444472074508667</real>
-			<real>-0.3449213206768036</real>
-			<real>0.023433662950992584</real>
-			<real>0.3350961208343506</real>
-			<real>0.6751543879508972</real>
-			<real>1.1014152765274048</real>
-			<real>0.9896180033683777</real>
-			<real>0.4546965956687927</real>
-			<real>-0.02987723797559738</real>
-			<real>-0.23711098730564117</real>
-			<real>0.0060250163078308105</real>
-			<real>0.32142964005470276</real>
-			<real>0.35994964838027954</real>
-			<real>0.3801400661468506</real>
-			<real>0.4780547022819519</real>
-			<real>0.4226233661174774</real>
-			<real>0.1595287173986435</real>
+			<real>0.7253322601318359</real>
+			<real>1.6152305603027344</real>
+			<real>0.8004125356674194</real>
+			<real>-0.8474482893943787</real>
+			<real>-1.2102482318878174</real>
+			<real>-0.5740591287612915</real>
+			<real>-0.33086106181144714</real>
+			<real>-0.4279218316078186</real>
+			<real>-0.3268428444862366</real>
+			<real>0.028043057769536972</real>
+			<real>0.3209857642650604</real>
+			<real>0.6454731225967407</real>
+			<real>1.0594596862792969</real>
+			<real>0.9559128284454346</real>
+			<real>0.4434816539287567</real>
+			<real>-0.02257421612739563</real>
+			<real>-0.2200210690498352</real>
+			<real>0.012593403458595276</real>
+			<real>0.3063538074493408</real>
+			<real>0.3365117609500885</real>
+			<real>0.35463443398475647</real>
+			<real>0.44771695137023926</real>
+			<real>0.3971071243286133</real>
+			<real>0.15031598508358002</real>
+			<real>0.0</real>
+		</array>
+		<array>
+			<real>0.0</real>
+			<real>0.0</real>
+			<real>0.0</real>
+			<real>0.7253322601318359</real>
+			<real>1.6152305603027344</real>
+			<real>0.8004125356674194</real>
+			<real>-0.8474482893943787</real>
+			<real>-1.2102482318878174</real>
+			<real>-0.5740591287612915</real>
+			<real>-0.33086106181144714</real>
+			<real>-0.4279218316078186</real>
+			<real>-0.3268428444862366</real>
+			<real>0.028043072670698166</real>
+			<real>0.3209857940673828</real>
+			<real>0.6454731225967407</real>
+			<real>1.0594596862792969</real>
+			<real>0.9559128284454346</real>
+			<real>0.4434816539287567</real>
+			<real>-0.022574223577976227</real>
+			<real>-0.2200210690498352</real>
+			<real>0.012593403458595276</real>
+			<real>0.3063538074493408</real>
+			<real>0.3365117609500885</real>
+			<real>0.35463443398475647</real>
+			<real>0.44771695137023926</real>
+			<real>0.3971071243286133</real>
+			<real>0.15031598508358002</real>
 			<real>0.0</real>
 		</array>
 		<array>

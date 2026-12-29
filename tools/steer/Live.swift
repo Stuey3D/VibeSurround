@@ -18,6 +18,11 @@ final class Live: ObservableObject { static let shared = Live()
   @Published var volDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.nolim") { d.set(true, forKey: "live.nolim"); if d.object(forKey: "live.vol2") != nil { d.set(max(-20, (d.object(forKey: "live.vol2") as? Double ?? 0) - 6), forKey: "live.vol2") } }; return trimmed(d.object(forKey: "live.vol2") as? Double ?? TRIM0, TRIM0) }() { didSet { lev(); UserDefaults.standard.set(volDB, forKey: "live.vol2") } }
   @Published var avolDB = UserDefaults.standard.object(forKey: "live.avol") as? Double ?? 0 { didSet { UserDefaults.standard.set(avolDB, forKey: "live.avol"); lev() } }   // films and Atmos; volDB = stereo
   @Published var dlg = UserDefaults.standard.object(forKey: "live.dlg") as? Double ?? LiveSpectra.DLG { didSet { UserDefaults.standard.set(dlg, forKey: "live.dlg"); key = "" } }   // the centre speaker in films and Atmos
+  private let who = WhoPlays(UserDefaults(suiteName: WhoPlays.APP)?.string(forKey: "player") ?? WhoPlays.MUSIC); private var dryTold = 0, jumpTold = 0
+  /** once a second: the trim of the app that plays, read from the menu bar app's own (never written here), and gaps in the sound go to the log (12-29: a crackle with Settings open left no trace) */
+  private func ask() { let c = core; if c.dry < dryTold || c.jumps < jumpTold { dryTold = 0; jumpTold = 0 }
+    if c.dry != dryTold || c.jumps != jumpTold { if c.quiet < 20 || c.jumps != jumpTold { vlog(String(format: "Settings: sound ran dry ×%d, jumped ×%d · %.0f ms held%@", c.dry - dryTold, c.jumps - jumpTold, c.fillMs, GAME ? " · Game mode" : "")) }; dryTold = c.dry; jumpTold = c.jumps }
+    guard c.quiet < 20, let d = UserDefaults(suiteName: WhoPlays.APP) else { return }; _ = who.look(card); let v = WhoPlays.trim(d.dictionary(forKey: "trims") as? [String: Double] ?? [WhoPlays.MUSIC: d.object(forKey: "avol") as? Double ?? 0], who.id); if v != avolDB { avolDB = v } }
   func lev() { core.level(volDB, surround: avolDB) }
   @Published var solid = UserDefaults.standard.bool(forKey: "live.solid") { didSet { core.solid = solid; UserDefaults.standard.set(solid, forKey: "live.solid") } }
   @Published var shighsDB = UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 3 { didSet { UserDefaults.standard.set(shighsDB, forKey: "live.shighs"); key = "" } }
@@ -133,7 +138,7 @@ final class Live: ObservableObject { static let shared = Live()
   private func tick(_ e: Engine) { ticks += 1; readOut(e); var v = levels
     for c in 0..<LCH { let p = core.inPk[c]; core.inPk[c] = 0; v[c] = max(p, v[c] * 0.8); if p > 0.0003 { last[c] = ticks }; let now = ticks - last[c] < 80; if seen[c] != now { seen[c] = now } }; levels = v   // heard in the last 8 s
     if ticks % 5 == 0 { rebuild(e) }
-    if ticks % 10 == 0 { tellDelay(); _ = link.check()   // as the menu bar app does (12-29: Settings never did)
+    if ticks % 10 == 0 { if CommandLine.arguments.contains("--tune") { ask() }; tellDelay(); _ = link.check()   // as the menu bar app does (12-29: Settings never did)
       if call(out) { aside(); return }; if CA.alive(out), CA.rate(out) != outRate { again(); return }
       if ProcessInfo.processInfo.environment["STEER_LIVE"] != nil, ticks % 20 == 0 { FileHandle.standardError.write(Data(String(format: "LIVE block %d, card %u out %u, held %.1f ms, engine %.1f ms, told %.0f, dry %d, jumps %d, %@\n", LB, CA.get(card, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 0, CA.get(out, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 0, core.fillMs, core.path(core.mode) / 48, told, core.dry, core.jumps, outName).utf8)) }
       if follow() { return }

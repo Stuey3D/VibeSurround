@@ -4,6 +4,7 @@
  *   → the headphones' IO (THEIR clock): a sinc resampler steered by how full the ring is, so the two clocks never drift apart.
  * Real channels only: no upmix, no height scramble. A stereo song = the front pair. */
 import Foundation
+import AppKit
 import AVFoundation
 import CoreAudio
 import Accelerate
@@ -146,6 +147,23 @@ final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = 
      *  recessed", and it folded Glamorous's TWO voices, one just left and one just right, into one. ✗ 2.0.6–7 lifted it only while the two were alike: on dialogue it moved 3 dB in 50 ms ("Emma Stones voice … I heard it
      *  pumping, plus there is a gravelly tone to it"). NOTHING HERE MAY FOLLOW THE SOUND. */
     for e in 0..<2 { let m = zip(f[e], f[2 + e]).map { 0.5 * ($0 + $1) }, y = bell(m, 580, 3.2, 0.75); for i in 0..<m.count { let d = y[i] - m[i]; o[e][i] += d; o[2 + e][i] += d } }
+    return shared(o) }
+  /** ★★ 12-29 2.0.13 A VOICE BETWEEN LEFT AND RIGHT, FILLED IN (Stuart, Gin and Juice in Atmos: "a weird recessed hollow sound on Snoops Vocals and the snare drum that seems anchored with him … a straght line from fronts to head"):
+   *  the two alike lost 6 dB at 800 and 1130 Hz to the room's own bounces (the centre is evened by `voice`, this never was) and stood 4 dB under the centre speaker (Apple's mixer 0.4). The sum of the two is raised where it
+   *  falls under the line from 450 Hz to 2 kHz, 5 dB at most and never lowered, and 1 dB in all above the bass. From the room itself, FIXED; what differs between left and right is as it was. */
+  static func shared(_ f: [[Float]]) -> [[Float]] {
+    let n = LNF, h = n / 2, S = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .FORWARD)!, I = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .INVERSE)!; defer { vDSP_DFT_DestroySetup(S); vDSP_DFT_DestroySetup(I) }
+    let zero = [Float](repeating: 0, count: n), hz = 48000 / Float(n); func ft(_ d: OpaquePointer, _ a: [Float], _ b: [Float]) -> ([Float], [Float]) { var x = zero, y = zero; vDSP_DFT_Execute(d, a, b, &x, &y); return (x, y) }
+    let m = (0..<2).map { e in zip(f[e], f[2 + e]).map { 0.5 * ($0 + $1) } }, F = m.map { ft(S, $0, zero) }
+    var p = [Float](repeating: 0, count: h + 2); for k in 0...h { p[k + 1] = p[k] + F.map { $0.0[k] * $0.0[k] + $0.1[k] * $0.1[k] }.reduce(0, +) }
+    let e = (0...h).map { k -> Float in let lo = Int(Float(k) * 0.93), hi = min(h, Int(Float(k) * 1.075) + 1); return 4.342945 * log((p[hi + 1] - p[lo]) / Float(hi + 1 - lo) + 1e-20) }
+    func mean(_ a: Float, _ b: Float) -> Float { let r = e[Int(a / hz)...Int(b / hz)]; return r.reduce(0, +) / Float(r.count) }
+    let a = mean(380, 520), z = mean(1750, 2250), up = { (x: Float) in min(1, max(0, x)) }
+    var g = (0...h).map { k -> Float in let q = Float(k) * hz, t = a + (z - a) * up(log2(max(q, 1) / 450) / log2(2000 / 450)); return (min(5, max(0, t - e[k])) * up((q - 520) / 120) * up((1900 - q) / 300) + up((q - 120) / 130)) * 0.1151293 }
+    g += (1..<h).reversed().map { g[$0] }; var c = ft(I, g, zero).0.map { $0 / Float(n) }; for i in 1..<h { c[i] *= 2 }; for i in h + 1..<n { c[i] = 0 }
+    let (lr, li) = ft(S, c, zero); var o = f
+    for e in 0..<2 { let (x, y) = F[e]; var u = zero, v = zero; for k in 0..<n { let w = exp(lr[k]), cs = w * cos(li[k]) - 1, sn = w * sin(li[k]); u[k] = x[k] * cs - y[k] * sn; v[k] = x[k] * sn + y[k] * cs }
+      let d = ft(I, u, v).0; for i in 0..<n { o[e][i] += d[i] / Float(n); o[2 + e][i] += d[i] / Float(n) } }
     return o }
   /** ★★ 12-29 2.0.10 DIALOGUE LEVEL (Stuart, Amazing Spider-Man 2: "I can hear the ambience of new york a bit much over the line"; the Centre at +2.5 instead of +0.5: "she does seem a bit clearer over the ambience"; "apples makes the
    *  dialogue very full and loud"): the centre speaker, films and Atmos only, with up to 1.5 dB of body as it goes up. His own like Bass and Treble: no room holds it and the Room Optimiser does not touch it. */
@@ -485,3 +503,31 @@ final class VolumeLink { private var card = AudioObjectID(0), out = AudioObjectI
     else if mute(x) != mute(y) { CA.set(y, kAudioDevicePropertyMute, mute(x), sc) } }
   private func whole() { let g = off(); core?.inGain = g == 0 ? 0 : isWhole ? (linked ? 1 : g) : linked ? 1 / g : 1 }
   func stop() { for (o, a, b) in blocks { var a = a; AudioObjectRemovePropertyListenerBlock(o, &a, DispatchQueue.main, b) }; blocks = []; linked = false; if isWhole { isWhole = false; CA.whole(card, false); core?.inGlide = false }; core?.inGain = 1 } }
+
+/** what happened, for finding faults: Application Support/VibeSurround/log.txt, the last ~200 KB */
+func vlog(_ t: String) { let u = Rooms.home.appendingPathComponent("log.txt"), f = DateFormatter(); f.dateFormat = "dd/MM HH:mm:ss.SSS"; let l = Data((f.string(from: Date()) + "  " + t + "\n").utf8)
+  if let n = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? Int, n > 200_000 { try? FileManager.default.removeItem(at: u) }
+  if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(l); try? h.close() } else { try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? l.write(to: u) } }
+
+/** ★★ 12-29 2.0.14 A VOLUME TRIM FOR EACH APP (Stuart: "Atmos music needs it higher" · "-6 - -10 for movies which is odd as normally movies are mastered quieter"): a film's peaks fill every speaker at once and its LFE plays
+ *  10 dB up, Atmos music leaves room. macOS says who plays into our card, without asking for anything (14.2 and later; before that, and for programs without a face, the trim stays as it is).
+ *  The menu bar app owns the trims ("trims" in its settings); Settings only reads them, so closing it can never write a film's trim over Music's. */
+final class WhoPlays { static let MUSIC = "com.apple.Music", APP = "net.vibesdr.vibesurround"
+  static func first(_ id: String) -> Double { id == MUSIC ? 0 : -8 }
+  static func trim(_ t: [String: Double], _ id: String) -> Double { min(max(t[id] ?? first(id), TRIMS.lowerBound), TRIMS.upperBound) }
+  /** a browser plays through a helper: the app he sees is the one that counts */
+  static func face(_ b: String) -> String { if b.hasPrefix("com.apple.WebKit") { return "com.apple.Safari" }; if b == "org.mozilla.plugincontainer" { return "org.mozilla.firefox" }; if let r = b.range(of: ".helper") { return String(b[..<r.lowerBound]) }; return b }
+  /** the one that has just begun; else the same as before while it goes on; else whoever is left */
+  static func choose(_ now: [String], _ was: [String], _ cur: String) -> String { now.first { !was.contains($0) } ?? (now.contains(cur) ? cur : now.first ?? cur) }
+  private(set) var id: String; private var was: [String] = [], faces: [Int32: String] = [:]
+  init(_ id: String) { self.id = id }
+  static func name(_ id: String) -> String { NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id }
+  private static func list(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ sc: AudioObjectPropertyScope) -> [AudioObjectID] { var a = AudioObjectPropertyAddress(mSelector: s, mScope: sc, mElement: 0), n: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(o, &a, 0, nil, &n) == noErr, n >= 4 else { return [] }; var v = [AudioObjectID](repeating: 0, count: Int(n) / 4); return AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v) == noErr ? Array(v.prefix(Int(n) / 4)) : [] }
+  /** true when another app has taken over */
+  func look(_ card: AudioObjectID) -> Bool { guard card != 0 else { return false }; var now = [String](), seen: [Int32: String] = [:]
+    for p in Self.list(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeGlobal) where (CA.get(p, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0 {
+      let pid = CA.get(p, kAudioProcessPropertyPID, Int32(0)) ?? 0; guard pid > 0, pid != getpid(), Self.list(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput).contains(card) else { continue }
+      let f = faces[pid] ?? { let b = Self.face(CA.str(p, kAudioProcessPropertyBundleID)); return !b.isEmpty && !b.hasPrefix("net.vibesdr.") && NSRunningApplication.runningApplications(withBundleIdentifier: b).contains { $0.activationPolicy == .regular } ? b : "" }(); seen[pid] = f
+      if !f.isEmpty, !now.contains(f) { now.append(f) } }
+    faces = seen; let n = Self.choose(now, was, id); was = now; guard n != id else { return false }; id = n; return true } }
