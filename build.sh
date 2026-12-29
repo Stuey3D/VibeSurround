@@ -19,14 +19,14 @@ H=Library/Audio/Plug-Ins/HAL; mkdir -p "$T/croot/$H" "$T/cscr"; ditto "$O/SteerS
 { printf '#!/bin/sh\nD=/%s/SteerSurround.driver\n' "$H"; cat tools/vibesurround/card/restart-rule.sh; echo 'chown -R root:wheel "$D"; chmod -R u+rwX,go+rX,go-w "$D"'; echo 'finish; exit 0'; } > "$T/cscr/postinstall"; chmod +x "$T/cscr/postinstall"; sh -n "$T/cscr/postinstall"
 plist "$T/croot" "$T/c.plist"; pkgbuild --quiet --root "$T/croot" --scripts "$T/cscr" --component-plist "$T/c.plist" --identifier net.vibesdr.steersurround.pkg --version $CARDVER --install-location / "$O/card.pkg"
 # the two programs
-( cd tools/steer; swiftc -O -wmo -suppress-warnings -parse-as-library Core.swift Solid.swift Upmix.swift ../vibesurround/RoomWindow.swift ../vibesurround/App.swift -o "$T/VS" ) & a=$!
-( cd tools/steer; swiftc -O -wmo -suppress-warnings Steer.swift Core.swift Solid.swift Upmix.swift Live.swift -parse-as-library -o "$T/Steer" ) & b=$!
+( cd tools/steer; swiftc -O -wmo -suppress-warnings -parse-as-library Core.swift Solid.swift Upmix.swift ../vibesurround/RoomPic.swift ../vibesurround/RoomWindow.swift ../vibesurround/App.swift -o "$T/VS" ) & a=$!
+( cd tools/steer; swiftc -O -wmo -suppress-warnings Steer.swift Core.swift Solid.swift Upmix.swift Live.swift ../vibesurround/RoomPic.swift -parse-as-library -o "$T/Steer" ) & b=$!
 wait $a; wait $b
 # the app, with Settings inside. ONE card installer, in the app: Settings uses that one (a second copy once went stale)
 A=$O/VibeSurround.app; S="$A/Contents/Resources/VibeSurround Settings.app"; mkdir -p "$A/Contents/MacOS" "$S/Contents/MacOS" "$S/Contents/Resources"
-cp "$T/VS" "$A/Contents/MacOS/VibeSurround"; cp "$T/Steer" "$S/Contents/MacOS/Steer"
+cp "$T/VS" "$A/Contents/MacOS/VibeSurround"; cp "$T/Steer" "$S/Contents/MacOS/VibeSurround Settings"
 cp resources/app/*.vibesurround resources/app/SevenSpeakers.icns "$A/Contents/Resources/"; cp "$O/card.pkg" "$A/Contents/Resources/Install VibeSurround sound card.pkg"
-cp resources/settings/*.bin resources/app/SevenSpeakers.icns "$S/Contents/Resources/"
+cp resources/settings/*.bin resources/settings/Default.plist resources/app/SevenSpeakers.icns "$S/Contents/Resources/"
 cp resources/app/Info.plist "$A/Contents/"; cp resources/settings/Info.plist "$S/Contents/"
 for x in "$S" "$A"; do /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $BUILD" "$x/Contents/Info.plist"
   codesign -f --options runtime --entitlements resources/VibeSurround.entitlements --timestamp=none -s "$ID" "$x" 2>/dev/null; done

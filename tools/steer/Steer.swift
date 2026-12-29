@@ -1453,75 +1453,21 @@ final class Engine: ObservableObject {
 
 
 // ── ★★ 12-24 THE ROOM VIEW: from above (left) and from the side (right), the app's colours (low red → high blue)
-struct RoomView: View {
-  @ObservedObject var e = Engine.shared
-  var pos: [P3]
-  static func col(_ b: Int, _ a: Double) -> Color { Color(hue: 0.02 + 0.6 * Double(b) / Double(Engine.VB - 1), saturation: 0.85, brightness: 1, opacity: a) }
-  static func pw(_ db: Float) -> Float { powf(10, db / 10) }
-  func readout(_ v: Engine.Viz) -> String {
-    let f = Self.pw(v.spkDb[0]) + Self.pw(v.spkDb[1])
-    guard f > 1e-9 else { return "—" }
-    let rel = { (e: Float) -> String in e <= 1e-12 ? "off" : String(format: "%+.1f dB", 10 * log10f(e / f)) }
-    return "against the fronts:  centre " + rel(Self.pw(v.spkDb[2])) + "  ·  surrounds " + rel((3..<NS).filter { !ISH[$0] }.reduce(Float(0)) { $0 + Self.pw(v.spkDb[$1]) })
-      + "  ·  heights " + rel((0..<NS).filter { ISH[$0] }.reduce(Float(0)) { $0 + Self.pw(v.spkDb[$1]) }) + "  ·  sub " + rel(Self.pw(v.subDb))
-  }
-  var body: some View {
-    TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-      let v = e.viz()
-      VStack(alignment: .leading, spacing: 4) {
-        Canvas { ctx, size in
-          let top = max(v.spkDb.max() ?? -120, v.bands.map { $0.db }.max() ?? -120, v.subDb)
-          let frac = { (d: Float) -> Double in Double(min(1, max(0, (d - (top - 30)) / 30))) }
-          var R: Float = 1; for q in pos { R = max(R, sqrt(q.x * q.x + q.z * q.z), abs(q.y) * 1.3) }; R *= 1.15
-          let side = min(size.height - 26, size.width * 0.62), rad = side / 2
-          func panel(_ cx: CGFloat, _ cy: CGFloat, _ map: @escaping (P3) -> CGPoint, _ label: String, _ isTop: Bool) {
-            ctx.stroke(Path(ellipseIn: CGRect(x: cx - rad, y: cy - rad, width: 2 * rad, height: 2 * rad)), with: .color(.gray.opacity(0.3)))
-            if !isTop { var l = Path(); l.move(to: CGPoint(x: cx - rad, y: cy)); l.addLine(to: CGPoint(x: cx + rad, y: cy)); ctx.stroke(l, with: .color(.gray.opacity(0.25)), style: StrokeStyle(lineWidth: 1, dash: [3, 4])) }
-            // the sub: a glow round the head, green → amber → red
-            let sf = frac(v.subDb)
-            if sf > 0.02 {
-              let tl: Color = sf < 0.5 ? Color(red: 0.2 + 1.4 * sf, green: 0.85, blue: 0.25) : sf < 0.8 ? Color(red: 0.95, green: 0.85 - 1.2 * (sf - 0.5), blue: 0.15) : Color(red: 1, green: 0.49 - 1.6 * (sf - 0.8), blue: 0.12)
-              let r1 = rad * (0.16 + 0.22 * sf)
-              ctx.fill(Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: 2 * r1, height: 2 * r1)),
-                       with: .radialGradient(Gradient(colors: [tl.opacity(0.35 + 0.4 * sf), tl.opacity(0)]), center: CGPoint(x: cx, y: cy), startRadius: rad * 0.08, endRadius: r1)) }
-            // the head (nose to the front)
-            let hr = rad * 0.075
-            if isTop { ctx.fill(Path(ellipseIn: CGRect(x: cx - hr, y: cy - hr * 1.1, width: 2 * hr, height: 2.2 * hr)), with: .color(Color(white: 0.75)))
-                       var n = Path(); n.move(to: CGPoint(x: cx - hr * 0.35, y: cy - hr * 1.0)); n.addLine(to: CGPoint(x: cx, y: cy - hr * 1.5)); n.addLine(to: CGPoint(x: cx + hr * 0.35, y: cy - hr * 1.0)); ctx.fill(n, with: .color(Color(white: 0.75))) }
-            else { ctx.fill(Path(ellipseIn: CGRect(x: cx - hr * 1.1, y: cy - hr, width: 2.2 * hr, height: 2 * hr)), with: .color(Color(white: 0.75)))
-                   var n = Path(); n.move(to: CGPoint(x: cx + hr * 1.0, y: cy - hr * 0.35)); n.addLine(to: CGPoint(x: cx + hr * 1.5, y: cy)); n.addLine(to: CGPoint(x: cx + hr * 1.0, y: cy + hr * 0.35)); ctx.fill(n, with: .color(Color(white: 0.75))) }
-            // the speakers, lit by their level (heights hollow from above)
-            for s in 0..<NS {
-              let c = map(pos[s]), f = frac(v.spkDb[s]), sq: CGFloat = 12
-              let r = CGRect(x: c.x - sq / 2, y: c.y - sq / 2, width: sq, height: sq)
-              if f > 0.05 { ctx.fill(Path(ellipseIn: r.insetBy(dx: -8 * f, dy: -8 * f)), with: .color(Color(red: 0.95, green: 0.75, blue: 0.3).opacity(0.25 * f))) }
-              if isTop && ISH[s] { ctx.stroke(Path(r), with: .color(Color(red: 0.95, green: 0.75, blue: 0.3).opacity(0.35 + 0.65 * f)), lineWidth: 2) }
-              else { ctx.fill(Path(r), with: .color(Color(red: 0.95, green: 0.75, blue: 0.3).opacity(0.25 + 0.75 * f))) }
-              ctx.draw(Text(SPK[s]).font(.system(size: 9)).foregroundColor(.gray), at: CGPoint(x: c.x, y: c.y + 13)) }
-            // the bands
-            for (i, band) in v.bands.enumerated() {
-              let b = i % Engine.VB, f = frac(band.db); if f < 0.02 { continue }
-              let c = map(band.at), r = 3 + 4 * f, e = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
-              if i < Engine.VB { ctx.fill(Path(ellipseIn: e), with: .color(Self.col(b, 0.35 + 0.65 * f))) }
-              else { ctx.stroke(Path(ellipseIn: e), with: .color(Self.col(b, 0.35 + 0.65 * f)), lineWidth: 1.5) } }
-            ctx.draw(Text(label).font(.caption2.bold()).foregroundColor(.gray), at: CGPoint(x: cx, y: cy - rad - 8))
-          }
-          let s = CGFloat(rad) / CGFloat(R)
-          let c1 = CGPoint(x: rad + 4, y: rad + 14), c2 = CGPoint(x: min(size.width - rad - 4, rad * 3 + 24), y: rad + 14)
-          panel(c1.x, c1.y, { q in CGPoint(x: c1.x + CGFloat(q.x) * s, y: c1.y - CGFloat(q.z) * s) }, "FROM ABOVE · front ↑", true)
-          if size.width > rad * 4 + 24 { panel(c2.x, c2.y, { q in CGPoint(x: c2.x + CGFloat(q.z) * s, y: c2.y - CGFloat(q.y) * s) }, "FROM THE SIDE · front →", false) }
-          // the colour key, 80 Hz → 16 kHz
-          let ky = size.height - 10, kx0: CGFloat = 4, kw = min(size.width - 8, 2 * rad)
-          for b in 0..<Engine.VB { let w = kw / CGFloat(Engine.VB)
-            ctx.fill(Path(CGRect(x: kx0 + CGFloat(b) * w, y: ky - 4, width: w + 0.5, height: 5)), with: .color(Self.col(b, 0.95))) }
-          for (t, at) in [("80", 0.0), ("250", 0.215), ("1k", 0.477), ("4k", 0.738), ("16k", 1.0)] {
-            ctx.draw(Text(t).font(.system(size: 8)).foregroundColor(.gray), at: CGPoint(x: at == 0 ? kx0 : kx0 + kw * CGFloat(at), y: ky - 12), anchor: at == 0 ? .leading : .center) }
-        }
-        Text(readout(v)).font(.caption.monospacedDigit()).foregroundColor(.gray)
-      }
-    }
-  }
-}
+/** the floating Room View's own picture, in Settings: as big as there is room for, asleep when nothing plays */
+struct RoomView: NSViewRepresentable { var about: String; var playing: Bool
+  func makeNSView(context: Context) -> Host { Host(RoomPlace(about)) }
+  func updateNSView(_ v: Host, context: Context) { v.move(RoomPlace(about)); if playing { v.wake() } }
+  static func dismantleNSView(_ v: Host, coordinator: ()) { v.link?.invalidate(); v.link = nil }
+  final class Host: NSView { let pic: RoomPic; var link: CADisplayLink?; private var still = 0
+    init(_ p: RoomPlace) { pic = RoomPic(RoomSense(p)); super.init(frame: .zero); wantsLayer = true; pic.autoresizingMask = [.width, .height]; addSubview(pic); pic.note = "Nothing playing" }
+    required init?(coder: NSCoder) { nil }
+    func move(_ p: RoomPlace) { let a = pic.sense.place; guard zip(a.s, p.s).contains(where: { $0.x != $1.x || $0.y != $1.y || $0.z != $1.z || $0.g2 != $1.g2 }) || a.sub2 != p.sub2 else { return }; pic.sense.place = p; pic.needsLayout = true }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); link?.invalidate(); link = nil; guard window != nil else { return }
+      let l = displayLink(target: self, selector: #selector(beat)); l.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30); l.isPaused = true; l.add(to: .main, forMode: .common); link = l }
+    func wake() { still = 0; if link?.isPaused == true { link?.isPaused = false } }
+    @objc private func beat() { let L = Live.shared
+      if !L.playing { still += 1; if still > 60 { pic.sense.clear(); pic.note = "Nothing playing"; pic.show(true); link?.isPaused = true; return } } else { still = 0; pic.note = "" }
+      guard window?.occlusionState.contains(.visible) == true else { return }; pic.sense.step(L.core, L.heardLag); pic.show() } } }
 
 // ── UI
 struct Pad: View {
@@ -1543,13 +1489,11 @@ struct Pad: View {
         // the ROOM: walls at x = −left … W−left, z = −back … D−back (your head at 0)
         let rx0 = c.x + CGFloat(-room.left) * k, rx1 = c.x + CGFloat(room.W - room.left) * k
         let rz0 = c.y - CGFloat(room.D - room.back) * k, rz1 = c.y + CGFloat(room.back) * k
-        Rectangle().fill(Color.orange.opacity(0.06)).frame(width: g.size.width, height: g.size.height).position(x: g.size.width / 2, y: g.size.height / 2)
         Rectangle().fill(Color(NSColor.windowBackgroundColor)).frame(width: rx1 - rx0, height: rz1 - rz0).position(x: (rx0 + rx1) / 2, y: (rz0 + rz1) / 2)
-        Rectangle().stroke(Color.orange.opacity(0.8), lineWidth: 2).frame(width: rx1 - rx0, height: rz1 - rz0).position(x: (rx0 + rx1) / 2, y: (rz0 + rz1) / 2)
-        Text("FRONT WALL").font(.caption2).foregroundColor(.orange).position(x: (rx0 + rx1) / 2, y: rz0 + 9)
+        Rectangle().stroke(Color.secondary, lineWidth: 2).frame(width: rx1 - rx0, height: rz1 - rz0).position(x: (rx0 + rx1) / 2, y: (rz0 + rz1) / 2)
         ForEach([1, 2, 3, 4, 5, 6], id: \.self) { r in Circle().stroke(Color.gray.opacity(0.3)).frame(width: CGFloat(r) * 2 * k, height: CGFloat(r) * 2 * k).position(c) }
-        Text("FRONT").font(.caption2).foregroundColor(.gray).position(x: c.x, y: c.y - s / 2 + 8)
-        Text("BACK").font(.caption2).foregroundColor(.gray).position(x: c.x, y: c.y + s / 2 - 8)
+        Text("Front").font(.caption).foregroundColor(.secondary).position(x: c.x, y: c.y - s / 2 + 8)
+        Text("Back").font(.caption).foregroundColor(.secondary).position(x: c.x, y: c.y + s / 2 - 8)
         Circle().fill(Color.gray.opacity(0.5)).frame(width: 28, height: 28).position(c)
         Path { p in p.move(to: CGPoint(x: c.x - 5, y: c.y - 14)); p.addLine(to: CGPoint(x: c.x, y: c.y - 22)); p.addLine(to: CGPoint(x: c.x + 5, y: c.y - 14)) }.fill(Color.gray)
         ForEach(0..<NS, id: \.self) { i in
@@ -1615,7 +1559,7 @@ struct ContentView: View {
   @State var absDB: [Float] = [0, 0, 0, 0, 0]
   @State var autoRT = false
   @State var xover: Float = 160
-  @State var calibrated = true
+  @State var calibrated = true   // ★ 12-29 always (Stuart: "odd that its there as the auto calibration would set the levels"): the Room Optimiser measures with it on, off only undid part of that
   @State var speakerEQ = false
   @State var toneCal = true
   @State var toneTop = false
@@ -1623,8 +1567,13 @@ struct ContentView: View {
   @State var heightCue: Float = 0
   @State var frontAir: Float = 0
   @State var spark: Float = 0   // ★ 12-27 Engine.sparkDB
-  @State var ypaoUndo: (String, [[Double]]?)? = nil
-  @State var showLive = ProcessInfo.processInfo.environment["STEER_SHOWLIVE"] != nil          // ★ 12-27 the virtual sound card's panel
+  @State var undo: (text: String, curves: [[Double]]?, head: String, sl: Sliders, what: String)? = nil   // before the last Reset or Room Optimiser
+  @State var tab = Int(ProcessInfo.processInfo.environment["STEER_TAB"] ?? "") ?? 0
+  @State var cur: String? = Rooms.current()   // the room this began as: "" = Default, nil = one never saved
+  @State var rooms = Rooms.names(); @State var hasUns = Rooms.hasUnsaved; @State var changed = false; @State var naming = false; @State var renaming = false; @State var replacing = false; @State var deleting = false; @State var typed = ""
+  @State var playing = false
+  @State var opened = ""   // the room as Settings opened: closed with nothing touched, nothing is sent
+  @ObservedObject var v = Live.shared
   @State var shortScr: Bool = true     // ★ 12-27 the heights' scramble, short
   @State var rearNoFill: Bool = false   // ★ 12-27 the sides and rears
   @State var rearAir: Bool = false
@@ -1652,164 +1601,101 @@ struct ContentView: View {
   @State var savedText = ""   // the listener's own centre setting, kept while a file with a real centre plays
   @State var centreSmall = true
   @State var centreHz: Float = 160
-  @State var showRoom = true
-  /** the Generic room (Steer 9, 12-24 02:00) = what the app's VibeRoom was baked from */
-  func loadGeneric() {
-    W = 6; D = 5; H = 2.5; seatBack = 1.5; seatLeft = 3; earY = 1.1; roomOn = true; reflDB = -25; tailOn = true; tailDB = -15; autoRT = true
-    absDB = [-3, -1, -10, -6, -1]; subOn = true; subDB = 4.7; pattern = 0; mode = 0; link = true; calibrated = true; xover = 80; e.manage(on: true, fc: 80); toneCal = true
-    func sp(_ az: Float, _ el: Float, _ r: Float) -> P3 { let a = az * .pi / 180, b = el * .pi / 180
-      return P3(x: r * cos(b) * sin(a), y: r * sin(b), z: r * cos(b) * cos(a)) }
-    pos = [sp(-30, 0, 3), sp(30, 0, 3), sp(0, 0, 3),            // fronts + centre: ±30°, 3 m, ear level
-           sp(-110, 17, 2), sp(110, 17, 2),                      // surrounds: ±110°, 2 m, 0.6 m above the ears
-           sp(-45, 42, 2), sp(45, 42, 2)]                        // heights: top-middle-ish, ±45° el 42°, at the ceiling
-    gainDB = [1.2, 1.2, 0, -0.2, -0.2, 2, 2]; delayMS = .init(repeating: 0, count: 7)
-    aimAuto = [true, true, true, true, true, false, false]; aimDown = .init(repeating: 45, count: 7); aimAcross = .init(repeating: false, count: 7)
-    fitLayout()
-  }
-  /** ★ 12-26 a 7.1.4 / 13.1 layout: a 7-speaker preset keeps its fronts + centre, every other speaker at the layout's own place */
   /** ★ 12-26 a room preset's note, and which speakers it leaves outside its walls (the presets move the room, not the speakers) */
   func roomNote(_ t: String) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { let o = e.outside(); note = t + (o.isEmpty ? "" : " — outside its walls: " + o.joined(separator: ", ") + " (move them in)") } }
-  func fitLayout() {
-    guard NS != 7 else { return }
-    func fit<T>(_ a: [T], _ d: (Int) -> T) -> [T] { (0..<NS).map { $0 < 3 && $0 < a.count ? a[$0] : d($0) } }
-    pos = fit(pos) { DEFAULT[$0] }; gainDB = fit(gainDB) { _ in 0 }; delayMS = fit(delayMS) { _ in 0 }
-    aimAuto = fit(aimAuto) { _ in true }; aimDown = fit(aimDown) { _ in 45 }; aimAcross = fit(aimAcross) { _ in false }
-  }
-  /* ★★★ 12-24 THE FORMATS' OWN LAYOUTS (Stuart: "add dolby DTS and AURO") — speaker PLACES only: the levels, room, sub, steering
-   *  and aims stay as they are. Ear level at the generic room's distances (fronts + centre 3 m, surrounds 2 m); the heights at
-   *  the ceiling where the format puts them (held to the room's ceiling).
-   *  • Dolby Atmos 5.1.2: L/R ±30° (22–30°), Ls/Rs ±110° (90–110°), TOP MIDDLE: in line with L/R, 80° up in the side view (65–100°).
-   *  • DTS:X 5.1.2: layout-flexible; its usual 5.1.2 = FRONT HEIGHTS above the fronts, ~40° up (30–45°), surrounds ±110°.
-   *  • Auro-3D: the height layer ~30° up (25–35°) straight above the ear-level speakers; with two heights, above L/R. */
-  func ceilY() -> Float { H - earY - 0.05 }
-  func layout(_ name: String) {
-    guard NS == 7 else { note = "These are 5.1.2 places — pick 5.1.2 under Speakers"; return }
-    func sp(_ az: Float, _ el: Float, _ r: Float) -> P3 { let a = az * .pi / 180, b = el * .pi / 180
-      return P3(x: r * cos(b) * sin(a), y: r * sin(b), z: r * cos(b) * cos(a)) }
-    let cy = ceilY()
-    if name == "ours" {   // ★ the app's own places only (Stuart lost his levels to App now in this row, 12-24)
-      pos = [sp(-30, 0, 3), sp(30, 0, 3), sp(0, 0, 3), sp(-110, 17, 2), sp(110, 17, 2), sp(-45, 42, 2), sp(45, 42, 2)]
-      note = "Ours (the app's layout): fronts ±30°, surrounds ±110° 17° up, heights ±45° 42° up — levels, room and steering kept"; return }
-    var top: P3
-    switch name {
-    case "dolby": top = P3(x: 1.5, y: cy, z: cy / tanf(80 * .pi / 180))
-    case "dts":   let h = cy / tanf(40 * .pi / 180); top = P3(x: h * sinf(30 * .pi / 180), y: cy, z: h * cosf(30 * .pi / 180))
-    default:      let hr: Float = 3, y = min(cy, hr * tanf(30 * .pi / 180)); top = P3(x: hr * sinf(30 * .pi / 180), y: y, z: hr * cosf(30 * .pi / 180))
-    }
-    pos = [sp(-30, 0, 3), sp(30, 0, 3), sp(0, 0, 3), sp(-110, 0, 2), sp(110, 0, 2), P3(x: -top.x, y: top.y, z: top.z), top]
-    let el = asinf(top.y / sqrtf(top.x * top.x + top.y * top.y + top.z * top.z)) * 180 / .pi
-    note = ["dolby": "Dolby Atmos 5.1.2: fronts ±30°, surrounds ±110°, top middle above you (80° from the side)",
-            "dts": "DTS:X 5.1.2: fronts ±30°, surrounds ±110°, front heights above the fronts (40°)",
-            "auro": "Auro-3D: fronts ±30°, surrounds ±110°, heights straight above the fronts (30°)"][name]! + String(format: " — the tops %.0f° up from your ears; levels, room and steering kept", el)
-  }
-  /** ★★ 12-24 the app as it plays today: the Generic room + the room's own +3 surrounds / +2 heights (VibeRoom.baseDb) */
-  /* ★★ 12-25 "APP NOW" = THE APP'S ROOM AS SHIPPED (7151, Stuart: "steer isnt set with our current app settings"): the
-   *  generic room re-tuned in Steer and ported 12-25 (VibeRoom firB64 / tailGain / subW) — reflections −14.7, tail −20, sub
-   *  +4.7, NO centre speaker (its feed into the fronts, every station), tone calibration on the whole mix, speaker EQ off —
-   *  with the app's baseDb (+3 surrounds, +2 heights) added to the bake's trims: fronts +1, surrounds +3, heights +5. */
-  /// ★ 12-25 night — Stuart's settings ("the settings I just posted", Lateralus; = keeper v3, centre off for stereo)
-  /* ★★★ 12-26 A/B (Stuart: "build a steer with both those settings in so i can A/B but enable the volume match so I can accurately
-   *  test"). A = the app (7158, v6), B = v7 Atmos heights. Both: loudness match ON, level ours 0 — the match alone sets the level,
-   *  and it is MEASURED AGAIN after each switch (it is otherwise only measured when a file loads). */
-  static let abAText = """
-Steer settings — 07 - Creeping Death
-L  x -1.50  y +0.00  z +2.60   az -30° el +0° 3.00 m   level +0.0 dB   delay 0.0 ms
-R  x +1.50  y +0.00  z +2.60   az +30° el +0° 3.00 m   level -0.0 dB   delay 0.0 ms
-C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.5 dB   delay 0.0 ms
-Ls  x -1.80  y +0.58  z -0.65   az -110° el +17° 2.00 m   level +1.0 dB   delay 2.9 ms
-Rs  x +1.80  y +0.58  z -0.65   az +110° el +17° 2.00 m   level +1.0 dB   delay 2.9 ms
-Lh  x -0.75  y +1.34  z +0.25   az -72° el +59° 1.56 m   level +1.5 dB   delay 4.2 ms
-Rh  x +0.75  y +1.34  z +0.25   az +72° el +59° 1.56 m   level +1.5 dB   delay 4.2 ms
-L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lh aim 90° down · Rh aim 90° down · dispersion BMR wide, treble beaming
-room tail on -20.0 dB, RT60 0.35 s
-heights ambience diffuse · decorrelated on · steady on · LFE in ours on · loudness match on
-crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on (all but the heights) · height cue 100 % · front air +3.0 dB · YPAO EQ on · mid fill 125 %
-surfaces -3.0 -1.0 -10.0 -6.0 -1.0 decay from surfaces
-seat 1.50 m from back wall, 3.00 m from left wall, ear 1.10 m
-centre speaker off (into the fronts) · full range
-sub on +6.0 dB · reflections on -5.8 dB · room 6.0 × 5.0 × 2.5 m · level ours +0.0 dB · Apple +0.0 dB blend 0.00 preset 1
-"""
-  static let abBText = """
-Steer settings — 07 - Orion
-L  x -1.50  y +0.00  z +2.60   az -30° el +0° 3.00 m   level +0.0 dB   delay 0.0 ms
-R  x +1.50  y +0.00  z +2.60   az +30° el +0° 3.00 m   level -0.0 dB   delay 0.0 ms
-C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.5 dB   delay 0.0 ms
-Ls  x -1.88  y +0.00  z -0.68   az -110° el +0° 2.00 m   level -0.0 dB   delay 2.9 ms
-Rs  x +1.88  y +0.00  z -0.68   az +110° el +0° 2.00 m   level -0.0 dB   delay 2.9 ms
-Lh  x -1.50  y +1.35  z +0.24   az -81° el +42° 2.03 m   level +3.0 dB   delay 2.8 ms
-Rh  x +1.50  y +1.35  z +0.24   az +81° el +42° 2.03 m   level +3.0 dB   delay 2.8 ms
-L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lh aim 90° down · Rh aim 90° down · dispersion BMR wide, treble beaming
-room tail on -20.0 dB, RT60 0.35 s
-heights ambience diffuse · decorrelated on · steady on · LFE in ours on · loudness match on
-crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on (all but the heights) · height cue 100 % · front air +3.0 dB · YPAO EQ on · mid fill 125 %
-surfaces -3.0 -1.0 -10.0 -6.0 -1.0 decay from surfaces
-seat 1.50 m from back wall, 3.00 m from left wall, ear 1.10 m
-centre speaker off (into the fronts) · full range
-sub on +6.0 dB · reflections on -5.8 dB · room 6.0 × 5.0 × 2.5 m · level ours +0.0 dB · Apple +0.0 dB blend 0.00 preset 1
-"""
-  static let stuart1225Text = """
-Steer settings — Stuart 12-25 (Lateralus)
-L  x -1.50  y +0.00  z +2.60   az -30° el +0° 3.00 m   level +0.0 dB   delay 0.0 ms
-R  x +1.50  y +0.00  z +2.60   az +30° el +0° 3.00 m   level -0.0 dB   delay 0.0 ms
-C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.5 dB   delay 0.0 ms
-Ls  x -1.80  y +0.58  z -0.65   az -110° el +17° 2.00 m   level +0.5 dB   delay 2.9 ms
-Rs  x +1.80  y +0.58  z -0.65   az +110° el +17° 2.00 m   level +0.5 dB   delay 2.9 ms
-Lh  x -0.75  y +1.34  z +0.25   az -72° el +59° 1.56 m   level +1.5 dB   delay 4.2 ms
-Rh  x +0.75  y +1.34  z +0.25   az +72° el +59° 1.56 m   level +1.5 dB   delay 4.2 ms
-L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lh aim 90° down · Rh aim 90° down · dispersion BMR wide, treble beaming
-room tail on -20.0 dB, RT60 0.35 s
-heights ambience diffuse · decorrelated on · steady on · LFE in ours on · loudness match on
-crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on (all but the heights) · height cue 100 % · front air +3.0 dB · YPAO EQ on
-surfaces -3.0 -1.0 -10.0 -6.0 -1.0 decay from surfaces
-seat 1.50 m from back wall, 3.00 m from left wall, ear 1.10 m
-centre speaker off (into the fronts) · full range
-sub on +3.0 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level ours +0.0 dB · Apple +0.0 dB blend 0.00 preset 1
-"""
-  static let appNowText = """
-Steer settings — the app now (7151)
-L  x -1.50  y +0.00  z +2.60   az -30° el +0° 3.00 m   level +1.0 dB   delay 0.0 ms
-R  x +1.50  y +0.00  z +2.60   az +30° el +0° 3.00 m   level +1.0 dB   delay 0.0 ms
-C  x +0.00  y +0.00  z +3.00   az +0° el +0° 3.00 m   level +0.0 dB   delay 0.0 ms
-Ls  x -1.80  y +0.58  z -0.65   az -110° el +17° 2.00 m   level +3.0 dB   delay 0.0 ms
-Rs  x +1.80  y +0.58  z -0.65   az +110° el +17° 2.00 m   level +3.0 dB   delay 0.0 ms
-Lh  x -1.05  y +1.34  z +1.05   az -45° el +42° 2.00 m   level +5.0 dB   delay 0.0 ms
-Rh  x +1.05  y +1.34  z +1.05   az +45° el +42° 2.00 m   level +5.0 dB   delay 0.0 ms
-L aim at me · R aim at me · C aim at me · Ls aim at me · Rs aim at me · Lh aim 45° down · Rh aim 45° down · dispersion BMR wide
-room tail on -20.0 dB, RT60 0.35 s
-heights ambience app · decorrelated off · steady off · LFE in ours on · loudness match on
-crossover 80 Hz · levels calibrated · speaker EQ off · tone calibration on · height cue 0 % · front air +0.0 dB
-surfaces -3.0 -1.0 -10.0 -6.0 -1.0 decay from surfaces
-seat 1.50 m from back wall, 3.00 m from left wall, ear 1.10 m
-centre speaker off (into the fronts) · full range
-sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level ours +0.0 dB · Apple +0.0 dB blend 0.00 preset 1
-"""
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { let o = e.outside(); note = t + (o.isEmpty ? "" : ". Some speakers are now outside its walls") } }
+  /* ★★★ 12-29 LAYOUTS (Stuart: "based on Dolby Atmos recommended speaker placement … etc"): our own name first, theirs only in the line underneath, and only where it is true. Checked 12-29:
+   *  • Dolby, "7.1.4 Overhead Speakers" + Home Theater Installation Guidelines r3.1: L/R 22–30°, sides 90–110°, rears 135–150°, tops 45° up from the side (30–55°), in line with L/R.
+   *  • Auro-3D Home Theater Setup v12, table 3, 7.1+4H: L/R 30°, surrounds 110°, backs 150°, heights 30° up, over L R Ls Rs.
+   *  • DTS: "DTS:X doesn't require any specific speaker layout" (dts.com/dts-x), so nothing may say it is theirs. Ours: heights at 35° front and rear.
+   *  The default is his tuning: Dolby's places but for the fronts at ±45° (his words underneath, 12-29). Places only: the levels are the Room Optimiser's work. */
+  static let PLACES: [(name: String, what: String)] = [("Default", "Based on Dolby Atmos recommended 7.1.4 layout, with wider fronts"), ("7.1.4 Overhead", "Based on Dolby Atmos recommended speaker placement"),
+    ("7.1.4 Layered", "Based on Auro-3D recommended speaker placement"), ("7.1.4 Front and rear heights", "Heights high on the front and rear walls. DTS:X suits any layout, so it has no official one")]
+  static func places(_ k: Int) -> [P3] { func q(_ az: Float, _ el: Float, _ r: Float) -> [P3] { [P3.azEl(-az, el, r), P3.azEl(az, el, r)] }; let c = [P3(x: 0, y: 0, z: 3)]
+    switch k { case 1: return q(30, 0, 3) + c + q(90, 0, 2) + q(135, 0, 1.9) + [P3(x: -1.5, y: 1.34, z: 1.34), P3(x: 1.5, y: 1.34, z: 1.34), P3(x: -1.5, y: 1.34, z: -1.34), P3(x: 1.5, y: 1.34, z: -1.34)]
+    case 2: return q(30, 0, 3) + c + q(110, 0, 2) + q(150, 0, 1.55) + q(30, 30, 2.6) + q(110, 30, 2.3)
+    case 3: return q(30, 0, 3) + c + q(90, 0, 2) + q(135, 0, 1.9) + q(30, 35, 2.3) + q(150, 35, 1.9)
+    default: return tunedPos } }
+  /** his tuning (Default.plist): what a new Mac starts with, and what Reset goes back to */
+  static let tuned: [String: Any] = Bundle.main.url(forResource: "Default", withExtension: "plist").flatMap { NSDictionary(contentsOf: $0) as? [String: Any] } ?? [:]
+  static let tunedPos: [P3] = (tuned["steer.settings"] as? String ?? "").split(separator: "\n").filter { $0.contains(" x ") && $0.contains(" level ") }.compactMap { l in
+    func f(_ k: String) -> Float? { l.components(separatedBy: " \(k) ").dropFirst().first?.split(separator: " ").first.flatMap { Float($0) } }; guard let x = f("x"), let y = f("y"), let z = f("z") else { return nil }; return P3(x: x, y: y, z: z) }
+  var place: Int? { (0..<Self.PLACES.count).first { k in let q = Self.places(k); return q.count == pos.count && zip(q, pos).allSatisfy { abs($0.x - $1.x) < 0.02 && abs($0.y - $1.y) < 0.02 && abs($0.z - $1.z) < 0.02 } } }
+  func pick(_ k: Int) { let q = Self.places(k); guard q.count == NS else { return }; pos = q; aimAuto = .init(repeating: true, count: NS); aimAcross = .init(repeating: false, count: NS)
+    if k == 0, let st = Self.tuned["steer.settings"] as? String { let l = st.split(separator: "\n").filter { $0.contains(" level ") }; func f(_ t: Substring, _ w: String) -> Float? { t.components(separatedBy: w).last?.trimmingCharacters(in: .whitespaces).split(separator: " ").first.flatMap { Float($0) } }
+      let g = l.compactMap { f($0, " level ") }, dl = l.compactMap { f($0, " delay ") }; if g.count == NS, dl.count == NS { gainDB = g; delayMS = dl; note = "Default: its own levels and delays are back too"; return } }
+    note = "\(Self.PLACES[k].name): now run the Room Optimiser, under AV Receiver" }
+  func snapUndo(_ w: String) { undo = (settingsText(), UserDefaults.standard.array(forKey: ypaoKey(e.headName)) as? [[Double]], e.headName, Live.shared.sliders(), w) }
+  func curves(_ c: [[Double]]?) { if let c, c.count == NS { e.setYPAOCurves(c.map { $0.map { Float($0) } }); UserDefaults.standard.set(c, forKey: ypaoKey(e.headName)) } else { e.setYPAOCurves([]); UserDefaults.standard.removeObject(forKey: ypaoKey(e.headName)) } }
+  func setHead(_ v: String) { guard v != e.headName else { return }; UserDefaults.standard.set(v, forKey: "steer.head"); e.setHead(v); headSel = e.headName; e.setToneCal(own: toneOwn)
+    let c = UserDefaults.standard.array(forKey: ypaoKey(e.headName)) as? [[Double]]; e.setYPAOCurves(c?.count == NS ? c!.map { $0.map { Float($0) } } : []); push(); e.manage(on: e.managed, fc: e.xoverHz)
+    note = c == nil ? "Now run the Room Optimiser, under AV Receiver" : "" }
+  func whole(_ text: String, _ c: [[Double]]?, _ head: String, _ sl: Sliders?) { if head != e.headName { setHead(head) }; pasteSettings(text); curves(c); push(); e.manage(on: subOn, fc: Double(xover)); if let sl { Live.shared.take(sl) } }
+  func undoIt() { guard let u = undo else { return }; whole(u.0, u.1, u.2, u.3); undo = nil; note = "Put back as it was" }
+  /** every speaker measured at the seat, silently, through the head: its level, its delay and the room's correction */
+  func optimise() { guard !e.ypaoBusy else { return }; snapUndo("Undo Room Optimiser"); note = "Room Optimiser: measuring every speaker at your seat, silently…"
+    e.virtualYPAO { lv, sdb, cv in gainDB = lv; let rr = pos.map { sqrt($0.x * $0.x + $0.y * $0.y + $0.z * $0.z) }, far = rr.max() ?? 0
+      delayMS = rr.map { Float((((far - $0) / 343 * 1000) * 10).rounded() / 10) }   // a near speaker waits for the farthest: every first sound arrives together
+      if let sdb { subDB = sdb }; if cv.count == NS { curves(cv.map { $0.map { Double($0) } }); ypaoEQ = true; push(); e.manage(on: e.managed, fc: e.xoverHz) }
+      note = "Room Optimiser: levels, EQ and time delays set" } }
   /** ★ saved whenever they change (4 × a second): the text without its first line (the tune's name). While a file's own
    *  centre holds the centre speaker on, the centre is saved as the LISTENER's choice (it was: nothing saved at all while a
    *  5.1 file with a centre played — Stuart's height settings "keep resetting" at each relaunch, 12-25). */
-  func inUse() -> String {
-    let lv = zip(SPK, gainDB).map { String(format: "%@ %+.1f", $0, $1) }.joined(separator: " ")
-    let tone = (toneCal ? (toneExH ? "tone calibration, all but the heights" : (toneTop ? "tone calibration, height cues kept" : "tone calibration, whole mix")) : "no tone calibration") + (ypaoEQ && !e.ypaoCurves.isEmpty ? " + YPAO room EQ (not the heights)" : "")
-    let hs = ["app", "stricter", "strict", "diffuse"][[0.5, 1.0, 1.5, 2.5].firstIndex(of: hStrict) ?? 0]
-    return "Levels: \(lv)\n"
-      + "Tone: \(tone) · front air \(String(format: "%+.1f", frontAir)) dB · Dolby height cue \(Int(heightCue)) %\n"
-      + "Heights: ambience \(hs)\(hDecor ? ", decorrelated" : "")\(hSteady ? ", steady" : "") · speakers \(["BMR wide", "omni", "cone"][pattern])\(beam ? ", treble beaming" : "")\n"
-      + "Sub \(subOn ? String(format: "%+.1f dB", subDB) : "off") · crossover \(Int(xover)) Hz · LFE \(lfeOurs ? "on" : "off") · centre \(centreOn ? "on" : "off") · loudness match \(matchLoud ? String(format: "on (ours %+.1f dB, Apple %+.1f dB)", e.matchDB, e.appleMatchDB) : "off")"
-  }
+  /** the room as text, for "did anything change": the centre as he left it, not as a film holds it */
+  func roomKey() -> String { var t = settingsText(); if let c = centreChoice { t = t.replacingOccurrences(of: "centre speaker on", with: c ? "centre speaker on" : "centre speaker off (into the fronts)") }; return (t.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? "") + " \(v.stereoCentre) \(v.voices) \(v.vroom) \(v.avoices) \(v.avroom) \(v.solid) \(v.away) \(e.ypaoCurves.hashValue)" }
+  /** the room as it stands, whole */
+  func roomNow(_ name: String?) -> RoomFile? { guard !e.ypaoBusy, var f = e.roomFile(settingsText()) else { return nil }; f.name = name; f.base = name == nil ? cur : nil; f.head = e.headName; f.curves = e.ypaoCurves.isEmpty ? nil : e.ypaoCurves.map { $0.map { Double($0) } }; f.centre = v.stereoCentre; return f }
+  func tellRoom() { if SNAP == nil { DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) } }
+  func listRooms() { rooms = Rooms.names(); hasUns = Rooms.hasUnsaved }
+  /** closed, or on to another room, with changes nobody saved: kept as they are */
+  func sendRoom() { saveIfChanged(); let k = roomKey(); guard !opened.isEmpty, k != opened, let f = roomNow(nil) else { return }   // opened and closed: the room VibeSurround has is the right one
+    do { try f.write(Rooms.unsaved); try f.write(Rooms.now); opened = k; tellRoom() } catch { note = "Could not save: \(error.localizedDescription)" } }
+  func saveRoom(_ n: String) { guard let f = roomNow(n) else { return }
+    do { if let old = rooms.first(where: { $0.caseInsensitiveCompare(n) == .orderedSame }), old != n { try FileManager.default.moveItem(at: Rooms.url(old), to: Rooms.url(n)) }; try f.write(Rooms.url(n)); try f.write(Rooms.now); if cur == nil || changed { try? FileManager.default.removeItem(at: Rooms.unsaved) }   // it is that room now
+      cur = n; opened = roomKey(); changed = false; note = "Saved: \(n)"; tellRoom() } catch { note = "Could not save: \(error.localizedDescription)" }; listRooms() }
+  /** nil: the changes nobody saved */
+  func openRoom(_ n: String?) { guard !e.ypaoBusy, var f = Rooms.open(n) else { note = "That room could not be opened"; listRooms(); return }; if changed { sendRoom() }; undo = nil
+    var sl = v.sliders(); sl.voices = f.voices ?? sl.voices; sl.vroom = f.vroom ?? sl.vroom; sl.avoices = f.avoices ?? sl.avoices; sl.avroom = f.avroom ?? sl.avroom; sl.solid = f.solid ?? sl.solid; sl.away = f.away ?? sl.away   // bass, treble, trim and upmix are not a room's
+    f.vol = sl.vol; f.avol = sl.avol; f.stereoUp = sl.stereoUp; f.bass = sl.bass; f.highs = sl.highs; f.big = true; f.sbass = sl.sbass; f.shighs = sl.shighs
+    centreChoice = nil; whole(f.about, f.curves, f.head ?? e.headName, sl); if let c = f.centre { v.stereoCentre = c }; do { try f.write(Rooms.now) } catch { note = "Could not save: \(error.localizedDescription)" }
+    cur = n; changed = false; opened = ""; note = ""; listRooms(); DispatchQueue.main.async { opened = roomKey(); tellRoom() } }   // at once: a change made right after must count as one
+  func renameRoom(_ n: String) { guard let c = cur, !c.isEmpty, n != c else { return }; do { try FileManager.default.moveItem(at: Rooms.url(c), to: Rooms.url(n)); cur = n; if var f = RoomFile.read(Rooms.now), f.name == c { f.name = n; try f.write(Rooms.now) }; tellRoom() } catch { note = "Could not rename: \(error.localizedDescription)" }; listRooms() }
+  func deleteRoom() { guard let c = cur, !c.isEmpty else { return }; do { try FileManager.default.trashItem(at: Rooms.url(c), resultingItemURL: nil); openRoom(""); note = "\(c) is in the Bin" } catch { note = "Could not delete: \(error.localizedDescription)" }; listRooms() }
+  /** Save as… and Rename… */
+  func askName(_ rename: Bool) { typed = rename ? cur ?? "" : { var k = 1, n = "My room"; while Rooms.has(n) { k += 1; n = "My room \(k)" }; return n }(); renaming = rename; naming = true }
+  func named() { guard let n = Rooms.clean(typed) else { note = "Please choose another name"; return }; if Rooms.has(n), !(renaming && n.caseInsensitiveCompare(cur ?? "") == .orderedSame) { if renaming { note = "There is already a room called \(n)" } else { typed = n; replacing = true }; return }; renaming ? renameRoom(n) : saveRoom(n) }
+  var roomBar: some View { let mine = !(cur ?? "").isEmpty
+    return VStack(alignment: .leading, spacing: 8) { HStack { Picker("Room", selection: Binding(get: { changed || cur == nil ? Rooms.UNS : cur! }, set: { openRoom($0 == Rooms.UNS ? nil : $0) })) { Text(Rooms.DEF).tag(""); ForEach(rooms, id: \.self) { Text($0).tag($0) }; if changed || cur == nil || hasUns { Text(Rooms.UNS).tag(Rooms.UNS) } }
+      if mine { Menu { Button("Rename…") { askName(true) }; Button("Delete…") { deleting = true } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for this room") } }
+      if changed || cur == nil { HStack { if mine && changed { Button("Save") { saveRoom(cur!) }.help("Into \(cur!)") }; Button("Save as…") { askName(false) }
+      if changed, let c = cur { Button("Undo changes") { let was = c; sendRoom(); changed = false; openRoom(was) }.help("Back to \(c.isEmpty ? Rooms.DEF : c). Your changes stay under \(Rooms.UNS)") } } } }.disabled(e.ypaoBusy)
+      .alert(renaming ? "Rename this room" : "Save this room", isPresented: $naming) { TextField("Name", text: $typed); Button(renaming ? "Rename" : "Save") { DispatchQueue.main.async { named() } }; Button("Cancel", role: .cancel) {} }
+      .confirmationDialog("Replace \(typed)?", isPresented: $replacing) { Button("Replace", role: .destructive) { saveRoom(typed) }; Button("Cancel", role: .cancel) {} } message: { Text("There is already a room with this name.") }
+      .confirmationDialog("Delete \(cur ?? "")?", isPresented: $deleting) { Button("Delete", role: .destructive) { deleteRoom() }; Button("Cancel", role: .cancel) {} } message: { Text("It moves to the Bin, and Default comes on.") } }
+  /** test (STEER_TRY=1 with STEER_SNAP): every layout and head through the Room Optimiser, then Undo and Reset, printed; nothing is saved */
+  func tryAll() { let first = roomKey(); func wait(_ n: Int = 0, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if e.ypaoBusy && n < 150 { wait(n + 1, f) } else { f() } } }
+    func say(_ w: String) { func t(_ a: [Float]) -> String { a.map { String(format: "%.1f", $0) }.joined(separator: " ") }; print("TRY \(w) | place \(place ?? -1) | outside \(e.outside()) | level \(t(gainDB)) | delay \(t(delayMS)) | sub \(subDB) | curves \(e.ypaoCurves.count) | \(note)"); fflush(stdout) }
+    var jobs: [(String, () -> Void)] = (1...3).map { k in ("layout \(k)", { pick(k) }) } + ["KU100", "H3", "H4", "H5"].map { h in ("head \(h)", { setHead(h) }) }
+    func next() { if jobs.isEmpty { undoIt(); wait { say("undo"); openRoom(""); wait { say("Default room"); print("TRY back to the start:", roomKey() == first, "head", e.headName); pick(1); wait { pick(0); wait { say("default"); print("TRY default layout = the start:", roomKey() == first); tryRooms(first) } } } }; return }
+      let j = jobs.removeFirst(); j.1(); wait { optimise(); wait { say(j.0); next() } } }
+    next() }
+  func tryRooms(_ first: String) { func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }; func ok(_ w: String, _ b: Bool) { print(b ? "ROOMS ok  " : "ROOMS BAD ", w, "| cur", cur ?? "nil", "| list", rooms, hasUns); fflush(stdout) }
+    var A = "", B = ""; func same(_ x: URL, _ y: RoomFile?) -> Bool { guard let a = RoomFile.read(x), let y else { return false }; return a.sur.fir == y.sur.fir && a.st.fir == y.st.fir && a.sur.lv == y.sur.lv }
+    ok("Default as it began", !changed && cur == ""); W = 6; setHead("H3"); v.away = 4; at(1) { ok("a change is seen", changed); optimise(); func done(_ f: @escaping () -> Void) { at(0.5) { e.ypaoBusy ? done(f) : at(0.5, f) } }; done { A = roomKey(); saveRoom("Evening / one".replacingOccurrences(of: "/", with: "-")); ok("saved", cur == "Evening - one" && !changed && rooms.count == 1)
+      pick(2); at(1) { B = roomKey(); openRoom(""); at(1.5) { ok("Default again, the change kept", roomKey() == first && hasUns && v.away == 10); ok("Default's file is the built-in sound", same(Rooms.now, Rooms.standard)); ok("and made again it is the same sound", roomNow("").map { same(Rooms.now, $0) } ?? false)
+        openRoom("Evening - one"); at(1.5) { ok("the saved room whole", roomKey() == A && e.headName == "H3" && v.away == 4 && !changed); ok("made again it is the same sound", roomNow("x").map { same(Rooms.url("Evening - one"), $0) } ?? false)
+          openRoom(nil); at(1.5) { ok("the unsaved one back", roomKey() == B && cur == nil); saveRoom("Second"); ok("saved, nothing unsaved left", !hasUns && rooms.count == 2); renameRoom("Cinema"); ok("renamed", rooms == ["Cinema", "Evening - one"] && Rooms.current() == "Cinema")
+            ok("names refused", [" ", "Default", "unsaved changes", ".x"].allSatisfy { Rooms.clean($0) == nil } && Rooms.clean("a/b:c") == "a-b-c"); W = 5; at(1) { sendRoom(); ok("closed with a change: kept, Cinema untouched", Rooms.current() == nil && Rooms.hasUnsaved && RoomFile.read(Rooms.url("Cinema"))?.about.contains("room 5.0") == false); exit(0) } } } } } } } }
   func saveIfChanged() {
-    if ProcessInfo.processInfo.environment["STEER_LIVEFAKE"] != nil || ProcessInfo.processInfo.environment["STEER_LOUNGE"] != nil || ProcessInfo.processInfo.environment["STEER_ROOMOUT"] != nil { return }   // a test copy never writes his settings
+    if SNAP != nil || ProcessInfo.processInfo.environment["STEER_LIVEFAKE"] != nil || ProcessInfo.processInfo.environment["STEER_LOUNGE"] != nil || ProcessInfo.processInfo.environment["STEER_ROOMOUT"] != nil { return }   // a test copy never writes his settings
     guard restored else { return }
     var full = settingsText()
     if let c = centreChoice { full = full.replacingOccurrences(of: "centre speaker on", with: c ? "centre speaker on" : "centre speaker off (into the fronts)") }
     let t = full.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? ""
     guard t != savedText else { return }
     savedText = t
-    UserDefaults.standard.set("Steer settings — saved\n" + t, forKey: "steer.settings")
+    UserDefaults.standard.set("VibeSurround room\n" + t, forKey: "steer.settings")
     UserDefaults.standard.set(autoCentre, forKey: "steer.autoCentre")
-  }
-  func loadAppNow() {
-    pasteSettings(Self.appNowText)
-    note = "App now: the app's room as shipped (7151) — fronts +1, surrounds +3, heights +5, no centre, reflections −14.7, tail −20, sub +4.7"
   }
   func push() {
     let p = e.p
@@ -1828,7 +1714,7 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
     return String(format: "az %+4.0f°   el %+3.0f°   %.1f m", az, el, r)
   }
   func settingsText() -> String {
-    var t = "Steer settings — \(e.title)\n"
+    var t = "VibeSurround room\n"
     for i in 0..<NS { let q = pos[i]; let r = sqrt(q.x * q.x + q.y * q.y + q.z * q.z); let az = atan2(q.x, q.z) * 180 / .pi; let el = asin(q.y / max(r, 1e-6)) * 180 / .pi
       t += String(format: "%@  x %+.2f  y %+.2f  z %+.2f   az %+.0f° el %+.0f° %.2f m   level %+.1f dB   delay %.1f ms\n", SPK[i], q.x, q.y, q.z, az, el, r, gainDB[i], delayMS[i]) }
     t += (0..<NS).map { "\(SPK[$0]) aim " + (aimAuto[$0] ? "at me" : String(format: "%.0f° down", aimDown[$0]) + (aimAcross[$0] ? " across" : "")) }.joined(separator: " · ") + " · dispersion \(["BMR wide", "omni", "cone"][pattern])" + (beam ? ", treble beaming" : "") + "\n"
@@ -1851,16 +1737,6 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
     return t
   }
   func tstr(_ t: Double) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
-  func abLoad(_ t: String, _ name: String) { pasteSettings(t); rematch(name) }
-  /** ★ 12-26 the loudness match measured again after a change of layout (it is otherwise only measured when a file loads) */
-  func rematch(_ name: String) {
-    guard matchLoud else { note = name; return }
-    note = "\(name): matching loudness…"
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-      guard e.N > 0 else { note = "\(name) loaded — open a song first"; return }
-      e.preMatch { e.schedule(from: e.readPos); e.paused = false; e.managedVersion += 1
-        note = String(format: "%@ · loudness matched %+.1f dB", name, e.matchDB) } }
-  }
   /** ★ 12-27 the most the surrounds and heights may take of a band — the upmix's own, so the song is read again */
   func setSpread() {
     let v = spreadPct / 100, h = spreadHPct / 100; guard VibeUpmix51.spreadMax != v || VibeUpmix51.spreadMaxH != h || VibeUpmix51.doubled != dblOn else { return }
@@ -1898,7 +1774,7 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
         let lt = line.components(separatedBy: "layout ").dropFirst().first?.split(separator: " ").first.map(String.init) ?? "5.1.2"
         layoutSel = lt == "2.1" ? 2 : lt == "5.1" ? 1 : 0; if e.layout != layoutSel { e.layout = layoutSel; e.manage(on: e.managed, fc: e.xoverHz) } }
       else if line.hasPrefix("room tail") { let n = nums(line); tailOn = line.contains(" on "); if n.count >= 2 { tailDB = n[0]; rt60 = n[n.count - 1] } }
-      else if line.hasPrefix("crossover") { if let v = nums(line).first { xover = v; e.manage(on: subOn, fc: Double(v)) }; calibrated = !line.contains("by distance"); if line.contains("speaker EQ") { speakerEQ = line.contains("speaker EQ on") }; if let r = line.range(of: "height cue") { heightCue = nums(line[r.upperBound...]).first ?? 0 } else { heightCue = 0 }; e.heightCue = heightCue / 100; if let r = line.range(of: "front air") { frontAir = Float(nums(line[r.upperBound...]).first ?? 0) } else { frontAir = 0 }; e.frontAirDB = frontAir; if let r = line.range(of: "mid fill ") { midFillPct = Float(nums(line[r.upperBound...]).first ?? 0) } else { midFillPct = 0 }; e.midFill = midFillPct / 100; ypaoEQ = line.contains("YPAO EQ on"); e.ypaoEQ = ypaoEQ; e.manage(on: e.managed, fc: e.xoverHz); toneExH = line.contains("all but the heights"); e.toneExHeights = line.contains("tone calibration on") && toneExH; toneTop = line.contains("below 5 kHz"); if let r = line.range(of: "kHz, air +") { toneAir = Float(nums(line[r.upperBound...]).first ?? 0) } else { toneAir = 0 }; e.setTone(keepTop: toneTop, airDb: Double(toneAir)); if line.contains("tone calibration") { toneCal = line.contains("tone calibration on") } }
+      else if line.hasPrefix("crossover") { if let v = nums(line).first { xover = v; e.manage(on: subOn, fc: Double(v)) }; calibrated = true; if line.contains("speaker EQ") { speakerEQ = line.contains("speaker EQ on") }; if let r = line.range(of: "height cue") { heightCue = nums(line[r.upperBound...]).first ?? 0 } else { heightCue = 0 }; e.heightCue = heightCue / 100; if let r = line.range(of: "front air") { frontAir = Float(nums(line[r.upperBound...]).first ?? 0) } else { frontAir = 0 }; e.frontAirDB = frontAir; if let r = line.range(of: "mid fill ") { midFillPct = Float(nums(line[r.upperBound...]).first ?? 0) } else { midFillPct = 0 }; e.midFill = midFillPct / 100; ypaoEQ = line.contains("YPAO EQ on"); e.ypaoEQ = ypaoEQ; e.manage(on: e.managed, fc: e.xoverHz); toneExH = line.contains("all but the heights"); e.toneExHeights = line.contains("tone calibration on") && toneExH; toneTop = line.contains("below 5 kHz"); if let r = line.range(of: "kHz, air +") { toneAir = Float(nums(line[r.upperBound...]).first ?? 0) } else { toneAir = 0 }; e.setTone(keepTop: toneTop, airDb: Double(toneAir)); if line.contains("tone calibration") { toneCal = line.contains("tone calibration on") } }
       else if line.hasPrefix("spread limit") { let n = nums(line); newSpread = min(100, max(0, n.first ?? 100)); newSpreadH = n.count > 1 ? min(100, max(0, n[1])) : newSpread }   // (one number: both, as it was)
       else if line.hasPrefix("doubled guitars") { newDbl = line.contains(" on") }
       else if line.hasPrefix("dip fill") { gotDip = true; dipFill = nums(line).first ?? 0; dipWide = line.contains("wide only"); e.dipFillDB = dipFill; e.dipFillWide = dipWide; e.manage(on: subOn, fc: Double(xover)) }
@@ -1926,309 +1802,102 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
     let o = NSOpenPanel(); o.allowedContentTypes = [.audio, .movie, .audiovisualContent] + ["mkv", "mka", "webm", "m2ts", "ts"].compactMap { UTType(filenameExtension: $0) }; o.allowsMultipleSelection = false
     if o.runModal() == .OK, let u = o.url { e.load(u) }
   }
-  var body: some View {
-    let sb = Binding(get: { pos[sel].y }, set: { v in pos[sel].y = v; if link, let j = PAIRS[sel] { pos[j].y = v } })
-    let db = Binding<Float>(get: { let q = pos[sel]; return sqrt(q.x * q.x + q.y * q.y + q.z * q.z) }, set: { v in
-      let q = pos[sel]; let r = max(1e-4, sqrt(q.x * q.x + q.y * q.y + q.z * q.z)), k = v / r
-      pos[sel] = P3(x: q.x * k, y: q.y * k, z: q.z * k)
-      if link, let j = PAIRS[sel] { pos[j] = P3(x: -pos[sel].x, y: pos[sel].y, z: pos[sel].z) } })
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Picker("", selection: $mode) { Text("Ours").tag(0); Text("Apple").tag(1); Text("Original stereo").tag(2) }.pickerStyle(.segmented).frame(width: 330)
-        Button("Open…") { open() }
-        Button(showLive ? "Hide live input" : "Live input") { showLive.toggle() }
-        Text(e.title).bold().lineLimit(1); Text(e.status).foregroundColor(.gray).lineLimit(1)
-      }
-      if showLive { LiveView(e: e, settings: settingsText, pos: pos) }
-      HStack(alignment: .top, spacing: 16) {
-        ScrollView(.vertical) { VStack(alignment: .leading, spacing: 8) {
-          Pad(pos: $pos, sel: $sel, link: link, room: (W, D, seatBack, seatLeft)).frame(minWidth: 460, minHeight: 640, idealHeight: 720)
-          Toggle("Room view (the audio, as the app's)", isOn: $showRoom).font(.caption)
-          if showRoom && !showLive { RoomView(pos: pos).frame(minWidth: 460, minHeight: 300, maxHeight: 340) }
-          HStack { Toggle("Mirror pairs", isOn: $link); Button("Reset layout") { pos = DEFAULT; gainDB = .init(repeating: 0, count: NS); delayMS = .init(repeating: 0, count: NS) }
-            if NS == 7 { Button("Load 00:41 settings") {   // read off Stuart's screenshot 12-24 00:41 (Bon Jovi): the heights left at default
-              pos = [P3(x: -1.22, y: 0, z: 0.95), P3(x: 1.22, y: 0, z: 0.95), P3(x: 0, y: 0, z: 1.48), P3(x: -1.29, y: 0, z: -0.74), P3(x: 1.29, y: 0, z: -0.74), DEFAULT[5], DEFAULT[6]]
-              gainDB = .init(repeating: 0, count: 7); delayMS = .init(repeating: 0, count: 7)
-              subOn = true; subDB = 12; roomOn = true; reflDB = 0; W = 5; D = 5; H = 2.6; mode = 0; note = "00:41 settings loaded" } }
-            Button("Copy settings") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(settingsText(), forType: .string); note = "Settings copied" }
-            Button("Save render") {
-              let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/Spatial A-B")
-              let fmt = DateFormatter(); fmt.dateFormat = "HHmmss"
-              let base = "\(e.title) - Steer \(fmt.string(from: Date()))"
-              try? settingsText().write(to: dir.appendingPathComponent(base + ".txt"), atomically: true, encoding: .utf8)
-              note = "Rendering…"; e.renderFile(to: dir.appendingPathComponent(base + ".wav")) { m in note = m } } }
-          /* ★★★ 12-26 ROOM PRESETS (Stuart: "some room presets", "small room will work best, but use dolby and dts reference rooms if
-           *  there is such a thing"). The ROOM only (size, seat, surfaces, decay, reflection + tail levels) — speakers, levels and tone
-           *  stay. ITU-R BS.1116 = the standard reference listening room (multichannel 30–70 m², Tm = 0.25·(V/100 m³)^⅓ s); Dolby's
-           *  Atmos home mix-room guidelines ask for a treated room, an even ~0.2–0.4 s decay. DTS publishes no reference room. */
-          Menu("Room preset…") {
-            Button("Small room") { W = 4.5; D = 4.5; H = 2.5; seatBack = 1.4; seatLeft = 2.25; earY = 1.1; roomOn = true; absDB = [-3, -1, -8, -6, -1]; autoRT = true
-              reflDB = -5.8; tailOn = true; tailDB = -20; roomNote("Small room: 4.5 × 4.5 × 2.5 m, furnished") }
-            Button("ITU-R BS.1116") { W = 5.5; D = 7; H = 2.8; seatBack = 2.6; seatLeft = 2.75; earY = 1.2; roomOn = true; absDB = [-8, -6, -10, -6, -8]; autoRT = false
-              rt60 = 0.26; reflDB = -8; tailOn = true; tailDB = -22; roomNote("ITU-R BS.1116 reference room: 5.5 × 7 × 2.8 m (108 m³), decay 0.26 s") }
-            Button("Dolby Atmos mix room") { W = 5.5; D = 6.5; H = 3; seatBack = 2.5; seatLeft = 2.75; earY = 1.2; roomOn = true; absDB = [-10, -8, -12, -6, -10]; autoRT = false
-              rt60 = 0.3; reflDB = -8; tailOn = true; tailDB = -22; roomNote("Dolby Atmos home mix room: treated, 5.5 × 6.5 × 3 m, even 0.3 s decay") }
-            Button("Living room (yours)") { W = 6; D = 5; H = 2.5; seatBack = 1.5; seatLeft = 3; earY = 1.1; roomOn = true; absDB = [-3, -1, -10, -6, -1]; autoRT = true
-              reflDB = -5.8; tailOn = true; tailDB = -20; roomNote("Your living room: 6 × 5 × 2.5 m, furnished") }
-            Button("Dry") { roomOn = false; tailOn = false; roomNote("Dry: no room — the speakers and the head only") } }.fixedSize()
-          if NS == 7 { Menu("5.1.2 speaker places…") {
-            Button("Dolby Atmos 5.1.2") { layout("dolby") }; Button("DTS:X 5.1.2") { layout("dts") }; Button("Auro-3D") { layout("auro") }
-            Button("Ours") { layout("ours") } }.fixedSize() }
-          Text(note).font(.caption).foregroundColor(.green)
-          HStack {
-            Text(tstr(playFrac * Double(e.N) / 48000)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
-            Slider(value: $playFrac, in: 0...1) { ed in scrubbing = ed; if !ed { e.seek(playFrac) } }
-            Text(tstr(Double(e.N) / 48000)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .leading) }
-            .onReceive(tick) { _ in if !scrubbing && e.N > 0 { playFrac = Double(e.readPos % e.N) / Double(e.N) }
-              saveIfChanged() }
-          Text("Drop an audio file on the window, or Open…").font(.caption2).foregroundColor(.gray)
-        } }
-        ScrollView(.vertical) { VStack(alignment: .leading, spacing: 8) {   // ★ 12-24 scrolls (Stuart: controls off the screen)
-          // ★ 12-25 (Stuart: "I dont know whats applied or not") — what is in use right now, in words
-          VStack(alignment: .leading, spacing: 2) {
-            Text("IN USE").font(.caption.bold()).foregroundStyle(.secondary)
-            Text(inUse()).font(.caption).fixedSize(horizontal: false, vertical: true) }
-            .padding(8).background(Color.white.opacity(0.06)).cornerRadius(6)
-          Text("SPEAKER  \(SPK[sel])").font(.headline)
-          if NS <= 7 { Picker("", selection: $sel) { ForEach(0..<NS, id: \.self) { Text(SPK[$0]).tag($0) } }.pickerStyle(.segmented) }
-          else { Picker("Speaker", selection: $sel) { ForEach(0..<NS, id: \.self) { Text(SPK[$0]).tag($0) } }.pickerStyle(.menu).fixedSize() }
-          Text(desc(pos[sel])).font(.system(.body, design: .monospaced))
-          row("Height", sb, -1.5...2.5, "%+.1f m")
-          row("Distance", db, 0.3...6, "%.2f m")
-          row("Level", Binding(get: { gainDB[sel] }, set: { v in   // ★ 12-24 to 0.1 dB, and Mirror pairs keeps the pair matched (Lh +4.8 / Rh +5.1 both read "+5")
-                let q = (v * 10).rounded() / 10; gainDB[sel] = q; if link, let k = PAIRS[sel] { gainDB[k] = q } }), -30...10, "%+.1f dB")
-          row("Extra delay", $delayMS[sel], 0...50, "%.1f ms")
-          HStack { Toggle("Aim at me", isOn: $aimAuto[sel]); Slider(value: $aimDown[sel], in: 0...90).disabled(aimAuto[sel]); Text(aimAuto[sel] ? "—" : String(format: "%.0f° down", aimDown[sel])).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Toggle("Fires across the room (side-mounted, tilted down)", isOn: Binding(get: { aimAcross[sel] }, set: { v in aimAcross[sel] = v; if link, let k = PAIRS[sel] { aimAcross[k] = v } })).disabled(aimAuto[sel]).font(.caption)
-          Picker("Speakers", selection: $pattern) { Text("BMR wide").tag(0); Text("Omni").tag(1); Text("Cone").tag(2) }.pickerStyle(.segmented)
-          Toggle("Treble beams (real drivers: off their axis they lose the top end — cone most, omni not at all)", isOn: $beam)
-          HStack { Text("Heights").font(.caption)
-            if NS == 7 { Button("Top front") { pos[5] = P3(x: -1.05, y: 1.34, z: 1.05); pos[6] = P3(x: 1.05, y: 1.34, z: 1.05); for i in 5...6 { aimAuto[i] = false; aimAcross[i] = false; aimDown[i] = 45 }; note = "Heights: Dolby top front — 45° out, 42° up, aimed 45° down" }
-            Button("Top middle, firing down") { pos[5] = P3(x: -0.75, y: 1.34, z: 0.25); pos[6] = P3(x: 0.75, y: 1.34, z: 0.25); for i in 5...6 { aimAuto[i] = false; aimAcross[i] = false; aimDown[i] = 90 }; note = "Heights: Dolby top middle — above you, just in front, firing straight down" } } }
-          Toggle("Centre speaker (off = a parametric-stereo station in the app: the centre into the fronts)", isOn: $centreOn)
-          Toggle("… on by itself for a 5.1 file's own centre channel", isOn: $autoCentre).font(.caption)
-          HStack { Toggle("Small centre", isOn: $centreSmall).disabled(!centreOn)
-                   Slider(value: $centreHz, in: 60...250, step: 10) { ed in if !ed { e.centreHz = Double(centreHz); e.manage(on: subOn, fc: Double(xover)) } }.disabled(!centreOn || !centreSmall)
-                   Text(String(format: "%.0f Hz", centreHz)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Text("Small centre: its bass below the crossover goes to the fronts, as a receiver's Centre: Small.").font(.caption2).foregroundColor(.gray)
-          HStack { Toggle("Sub", isOn: $subOn); Slider(value: $subDB, in: -12...12); Text(String(format: "%+.0f dB", subDB)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Toggle("Calibrated levels (like an AV receiver's setup)", isOn: $calibrated)
-          if !e.ypaoCurves.isEmpty {
-            Toggle("YPAO EQ (room correction from the last Virtual YPAO, on top of the tone calibration; not the heights)", isOn: $ypaoEQ)
-              .onChange(of: ypaoEQ) { _ in push(); e.manage(on: e.managed, fc: e.xoverHz) } }
-          Toggle("Tone calibration (YPAO flat: the render's measured mid dip + 10 kHz notch put back)", isOn: $toneCal)
-          if e.headName == "KEMAR" {
-            Toggle("… KEMAR's own (off = the KU100's, for an A/B)", isOn: Binding(get: { toneOwn }, set: { v in toneOwn = v; e.setToneCal(own: v)
-              e.manage(on: e.managed, fc: e.xoverHz); rematch(v ? "Tone calibration: KEMAR's own" : "Tone calibration: the KU100's") }))
-              .font(.caption).disabled(!toneCal) }
-          Toggle("  … on every speaker but the heights (the heights keep their own tone)", isOn: $toneExH).disabled(!toneCal).font(.caption)
-          // ★ 12-25 shown only where they act (Stuart: "a hold over but greyed out"): the "all but the heights" mode has its own FIR
-          if toneCal && !toneExH {
-            Toggle("  … keep the height cues (no correction above 5 kHz)", isOn: $toneTop).font(.caption)
-            if toneTop {
-              HStack { Text("      air above 9 kHz").font(.caption).frame(width: 130, alignment: .leading)
-                Slider(value: $toneAir, in: 0...6, step: 0.5) { ed in if !ed { e.setTone(keepTop: toneTop, airDb: Double(toneAir)) } }
-                Text(String(format: "+%.1f dB", toneAir)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) } } }
-          HStack { Text("Dolby height cue").frame(width: 130, alignment: .leading)
-            Slider(value: $heightCue, in: 0...200, step: 25) { ed in if !ed { e.heightCue = heightCue / 100; e.manage(on: e.managed, fc: e.xoverHz) } }
-            Text(String(format: "%.0f %%", heightCue)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          /* ★ 12-26 the three layout choices on ONE row of menus (Stuart: "make the speaker layout section smaller so the settings fit");
-           *  what each one is goes in its tooltip */
-          HStack(spacing: 8) {
-            Picker("Speakers", selection: Binding(get: { LAY.name }, set: { v in
-              guard v != LAY.name else { return }
-              UserDefaults.standard.set(v, forKey: "steer.speakerLayout")
-              UserDefaults.standard.set(settingsText(), forKey: "steer.settings")   // ★ L R C carry over; the rest start at the layout's places
-              let path = Bundle.main.bundlePath
-              let t = Process(); t.launchPath = "/bin/sh"; t.arguments = ["-c", "sleep 1; open -n \"\(path)\""]; try? t.run()
-              NSApp.terminate(nil) })) { ForEach(LAYOUTS, id: \.name) { l in Text(l.name).tag(l.name) } }
-              .pickerStyle(.menu).fixedSize()
-              .help("Speakers: \(LAY.what) (\(NS) + sub). Changing it reopens Steer; your fronts, centre, room and tone come with you.")
-            Picker("Head", selection: Binding(get: { headSel }, set: { v in
-              guard v != e.headName else { return }
-              UserDefaults.standard.set(v, forKey: "steer.head")
-              e.setHead(v); headSel = e.headName
-              // its own virtual YPAO, or none yet
-              if let c = UserDefaults.standard.array(forKey: ypaoKey(e.headName)) as? [[Double]], c.count == NS { e.setYPAOCurves(c.map { $0.map { Float($0) } }) }
-              else { e.setYPAOCurves([]) }
-              push(); e.manage(on: e.managed, fc: e.xoverHz)
-              rematch("Head " + e.headName + (UserDefaults.standard.array(forKey: ypaoKey(e.headName)) == nil ? " — no virtual YPAO for it yet" : "")) })) { ForEach(Engine.heads, id: \.name) { h in Text(h.name).tag(h.name) } }
-              .pickerStyle(.menu).fixedSize()
-              .help("Head: " + (Engine.heads.first { $0.name == e.headName }?.what ?? "") + " — SADIE II, University of York. Changes live; each head keeps its own virtual YPAO.")
-            Picker("Fold", selection: $layoutSel) { Text("all").tag(0); Text("5.1").tag(1); Text("2.1").tag(2) }
-              .pickerStyle(.menu).fixedSize()
-              .help("all: every speaker · 5.1: the heights folded into the surrounds · 2.1: the original stereo on the front pair, no upmix")
-              .onChange(of: layoutSel) { v in if e.layout != v { e.layout = v; e.manage(on: e.managed, fc: e.xoverHz)
-                rematch(["Every speaker", "5.1: the heights folded into the surrounds", "2.1: the original stereo on the front pair, no upmix"][v]) } }
-            Spacer(minLength: 0) }
-          HStack { Text("Mid fill").frame(width: 130, alignment: .leading)
-            Slider(value: $midFillPct, in: 0...150, step: 25) { ed in if !ed { e.midFill = midFillPct / 100; e.manage(on: e.managed, fc: e.xoverHz) } }
-            Text(midFillPct == 0 ? "off" : String(format: "%.0f %%", midFillPct)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Text("Mid fill: the body the speakers lose vs the stereo, 0.6–2 kHz (+2.4 dB at 1.6 kHz at 100 %); not the heights.")
-            .font(.caption).foregroundStyle(.secondary)
-          HStack { Text("Surround spread").frame(width: 130, alignment: .leading)
-            Slider(value: $spreadPct, in: 0...100, step: 5) { ed in if !ed { setSpread() } }
-            Text(spreadPct >= 100 ? "full" : String(format: "%.0f %%", spreadPct)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          HStack { Text("Height spread").frame(width: 130, alignment: .leading)
-            Slider(value: $spreadHPct, in: 0...100, step: 5) { ed in if !ed { setSpread() } }
-            Text(spreadHPct >= 100 ? "full" : String(format: "%.0f %%", spreadHPct)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Text("The most of a wide sound our upmix may send to the sides and rears / to the heights; lower keeps it in the fronts. Reloads the song.")
-            .font(.caption).foregroundStyle(.secondary)
-          Toggle("Keep doubled guitars in front", isOn: $dblOn).onChange(of: dblOn) { _ in setSpread() }
-          Text("One riff played twice, a take each side: both spreads ease to 0 while it lasts, then open again. Reloads the song.")
-            .font(.caption).foregroundStyle(.secondary)
-          HStack { Text("Fill the 160 Hz dip").frame(width: 130, alignment: .leading)
-            Slider(value: $dipFill, in: 0...9, step: 0.5) { ed in if !ed { e.dipFillDB = dipFill; e.manage(on: e.managed, fc: e.xoverHz) } }
-            Text(dipFill == 0 ? "off" : String(format: "%+.1f dB", dipFill)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Toggle("… only for the wide sound (the centre keeps its dip)", isOn: $dipWide).disabled(dipFill == 0)
-            .onChange(of: dipWide) { v in if e.dipFillWide != v { e.dipFillWide = v; e.manage(on: e.managed, fc: e.xoverHz) } }
-          Text("The front wall takes 6–9 dB at 150–165 Hz: clean bass, but a wide guitar's body goes too. 6.5 dB = the test's number 3.")
-            .font(.caption).foregroundStyle(.secondary)
-          HStack { Text("Front air").frame(width: 130, alignment: .leading)
-            Slider(value: $frontAir, in: 0...6, step: 0.5) { ed in if !ed { e.frontAirDB = frontAir; e.manage(on: e.managed, fc: e.xoverHz) } }
-            Text(String(format: "%+.1f dB", frontAir)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Text("Front air: L and R only, centred on 8 kHz (5.5–12 kHz) — the cymbals' sharpness the ear's notch takes; 2–3 kHz untouched.")
-            .font(.caption).foregroundStyle(.secondary)
-          HStack { Text("Top sparkle").frame(width: 130, alignment: .leading)
-            Slider(value: $spark, in: 0...9, step: 0.5) { ed in if !ed { setSpark(spark) } }
-            Text(spark == 0 ? "off" : String(format: "%+.1f dB", spark)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Text("Top sparkle: from about 11 kHz up, on the fronts and the centre's sound — the shimmer of a cymbal, above front air.")
-            .font(.caption).foregroundStyle(.secondary)
-          Toggle("Sides and rears: front air and sparkle too", isOn: $rearAir).onChange(of: rearAir) { _ in setRears() }
-          Toggle("Sides and rears: no 160 Hz fill", isOn: $rearNoFill).onChange(of: rearNoFill) { _ in setRears() }
-          Text("They are nowhere near the front wall, so the fill only thickens them; the lift keeps them as bright as the fronts.")
-            .font(.caption).foregroundStyle(.secondary)
-          Text("Heights only: Dolby's elevation-speaker curve — +2 dB at 7 kHz, −4.5 dB notch at 12 kHz (100 % = Dolby's).")
-            .font(.caption2).foregroundColor(.gray).fixedSize(horizontal: false, vertical: true)
-          if toneCal && !toneExH && toneTop {
-            Text("Air: a broad lift from 9 kHz, full from 12.5 kHz — the cymbals back, 8 kHz (the ear's \"above\" band) left alone.")
-            .font(.caption2).foregroundColor(.gray).fixedSize(horizontal: false, vertical: true) }
-          Toggle("Speaker EQ (virtual YPAO: every speaker's tone matched to straight ahead)", isOn: $speakerEQ)
-          if speakerEQ && e.eqCurve[sel].count == 8 {
-            Text("EQ " + SPK[sel] + ":  " + zip(["100", "200", "400", "800", "1.6k", "3k", "6k", "12k"], e.eqCurve[sel]).map { "\($0) \(String(format: "%+.1f", $1))" }.joined(separator: "  "))
-              .font(.caption2.monospacedDigit()).foregroundColor(.gray) }
-          HStack { Text("Crossover").frame(width: 92, alignment: .leading); Slider(value: $xover, in: 40...200, step: 10) { ed in if !ed { e.manage(on: subOn, fc: Double(xover)) } }
-                   Text(String(format: "%.0f Hz", xover)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          Divider()
-          Text("OUR ROOM (first reflections)").font(.caption.bold())
-          Toggle("Reflections on", isOn: $roomOn)
-          row("Width", $W, 2...20, "%.1f m"); row("Depth", $D, 2...20, "%.1f m"); row("Height", $H, 2...10, "%.1f m")
-          row("Seat ← back", $seatBack, 0.2...10, "%.1f m"); row("Seat ← left", $seatLeft, 0.2...10, "%.1f m"); row("Ear height", $earY, 0.5...1.8, "%.1f m")
-          row("Reflections", $reflDB, -30...0, "%.0f dB")
-          HStack { Toggle("Centre's own reflections", isOn: $cReflOwn).disabled(centreOn)
-                   Slider(value: $cReflDB, in: -40...0).disabled(centreOn || !cReflOwn)
-                   Text(String(format: "%.0f dB", cReflDB)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-            .help("The voice and anything dead centre (folded into the fronts) gets its own reflection level — wide parts keep the room's")
-          HStack { Text("  … above").frame(width: 92, alignment: .leading)
-                   Slider(value: $cReflHz, in: 0...3000, step: 50) { ed in if !ed { e.centreReflHz = Double(cReflHz); e.manage(on: e.managed, fc: e.xoverHz) } }.disabled(centreOn || !cReflOwn)
-                   Text(cReflHz == 0 ? "all" : String(format: "%.0f Hz", cReflHz)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-            .help("Below this the voice keeps the room's reflections (its body); above it they go down to the centre's level (the echo). 0 = every frequency")
-          HStack { Toggle("Room tail", isOn: $tailOn); Slider(value: $tailDB, in: -20...10); Text(String(format: "%+.0f dB", tailDB)).font(.caption.monospacedDigit()).frame(width: 64, alignment: .trailing) }
-          HStack { Toggle("Decay from surfaces", isOn: $autoRT)
-                   if autoRT { Text(String(format: "RT60 %.2f s", e.p.sabine())).font(.caption.monospacedDigit()).foregroundColor(.gray) } }
-          if !autoRT { row("Decay (RT60)", $rt60, 0.1...1.5, "%.2f s") }
-          Text("SURFACES (reflection loss)").font(.caption2.bold()).foregroundColor(.gray)
-          row("Side walls", $absDB[0], -20...0, "%.0f dB"); row("Front wall", $absDB[1], -20...0, "%.0f dB"); row("Back wall", $absDB[2], -20...0, "%.0f dB")
-          row("Floor", $absDB[3], -20...0, "%.0f dB"); row("Ceiling", $absDB[4], -20...0, "%.0f dB")
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), alignment: .leading)], alignment: .leading, spacing: 6) {   // ★ 12-25 wraps: the labels were cut to "Fur…", "Virt…"
-            Button("Furnished") { absDB = [-3, -1, -10, -6, -1]; autoRT = true; reflDB = 0; note = "Furnished: TV wall hard, sofa on the back wall, carpet" }
-            if NS == 7 { Button("App as set today (7151)") { loadAppNow(); note = "The app as it is today (7151): its levels, heights 45° front, no time alignment, no front air / steady / decorrelation" } }
-            Button("Stuart 12-25") { pasteSettings(Self.stuart1225Text); note = "Your 12-25 settings (Lateralus): YPAO levels + delays, heights top middle firing down, diffuse + decorrelated + steady, front air +3" }
-            if let u = ypaoUndo, !e.ypaoBusy { Button("Undo YPAO") { pasteSettings(u.0); if let c = u.1, c.count == NS { e.setYPAOCurves(c.map { $0.map { Float($0) } }); UserDefaults.standard.set(c, forKey: ypaoKey(e.headName)); push(); e.manage(on: e.managed, fc: e.xoverHz) }
-              ypaoUndo = nil; note = "Back to your settings from before Virtual YPAO" } }
-            Button(e.ypaoBusy ? "YPAO measuring…" : "Virtual YPAO") { note = "Virtual YPAO: measuring each speaker at your seat, silently…"
-              ypaoUndo = (settingsText(), UserDefaults.standard.array(forKey: ypaoKey(e.headName)) as? [[Double]])
-              e.virtualYPAO { lv, sdb, cv in
-                gainDB = lv
-                /* ★ 12-25 TIME ALIGNMENT, as a receiver's YPAO (Stuart: "the heights are too close to the listening position" — at
-                 *  1.56 m against the fronts' 3 m they arrived 4.2 ms early, and the first arrival pulls the ear): each speaker is
-                 *  delayed by its distance short of the farthest one, so every speaker's sound reaches the seat together. */
-                let rr = pos.map { sqrt($0.x * $0.x + $0.y * $0.y + $0.z * $0.z) }, far = rr.max() ?? 0
-                delayMS = rr.map { Float((((far - $0) / 343 * 1000) * 10).rounded() / 10) }
-                if let sdb { subDB = sdb }
-                if cv.count == NS { e.setYPAOCurves(cv); UserDefaults.standard.set(cv.map { $0.map { Double($0) } }, forKey: ypaoKey(e.headName)); ypaoEQ = true; push(); e.manage(on: e.managed, fc: e.xoverHz) }
-                note = "Virtual YPAO set the levels (each speaker as loud at your seat as the fronts): " + zip(SPK, lv).map { String(format: "%@ %+.1f", $0, $1) }.joined(separator: " · ") + (sdb.map { String(format: " · sub %+.1f (bass management flat; add your boost on top)", $0) } ?? "")
-                  + " · delays " + zip(SPK, delayMS).map { String(format: "%@ %.1f", $0, $1) }.joined(separator: " ") + " ms (time-aligned)" } }.disabled(e.ypaoBusy)
-            Button("Generic room") { loadGeneric(); note = "Generic room: seat 1.5 m from the back wall, ITU layout, your levels (no +3/+2)" }
-            if NS == 7 { Button("My receiver") {   // Stuart's Yamaha setup 12-24 (IMG_1827-9), averaged L/R to make it symmetrical:
-              // distances FL 4.2 FR 4.6 C 3.5 SL 1.8 SR 1.3 PL 2.4 PR 3.0 · trims FL 0 FR +1 C −1 SL −1.5 SR −2 PL 0 PR +2 sub −4 · all Small, 160 Hz, Overhead
-              W = 6; D = 5; H = 2.5; seatBack = 0.7; seatLeft = 3; earY = 1.0; roomOn = true; reflDB = 0; tailOn = true; tailDB = -10; autoRT = true
-              absDB = [-3, -1, -10, -6, -1]; subOn = true; subDB = -4; pattern = 0; mode = 0; link = true; calibrated = true; xover = 160; e.manage(on: true, fc: 160)
-              let a = Float(34) * .pi / 180
-              pos = [P3(x: -4.4 * sin(a), y: 0, z: 4.4 * cos(a)), P3(x: 4.4 * sin(a), y: 0, z: 4.4 * cos(a)), P3(x: 0, y: 0, z: 3.5),   // fronts 4.4 m ±34°, centre 3.5 m
-                     P3(x: -0.95, y: 1.0, z: -0.68), P3(x: 0.95, y: 1.0, z: -0.68),                                                       // surrounds 1.55 m, +1 m, rear wall
-                     P3(x: -2.0, y: 1.45, z: 1.1), P3(x: 2.0, y: 1.45, z: 1.1)]                                                            // presence 2.7 m, overhead
-              gainDB = [0.5, 0.5, -1, -1.75, -1.75, 1, 1]; delayMS = .init(repeating: 0, count: 7)
-              aimAuto = [true, true, true, true, true, false, false]; aimDown = .init(repeating: 45, count: 7); aimAcross = [false, false, false, false, false, true, true]
-              note = "Your receiver's distances + trims loaded (L/R averaged)" }
-            Button("My room") {   // Stuart 12-24 01:20, made symmetrical: 6 × 5 × 2.5 m, ears 1.0 m (heights 1.5 m above = ceiling)
-              W = 6; D = 5; H = 2.5; seatBack = 0.7; seatLeft = 3; earY = 1.0; roomOn = true; reflDB = 0; tailOn = true; tailDB = 0; autoRT = true
-              absDB = [-3, -1, -10, -6, -1]; subOn = true; subDB = 0; pattern = 0; mode = 0; link = true; calibrated = true; xover = 160; e.manage(on: true, fc: 160)
-              let fz = 4.5 * cos(Float(25) * .pi / 180), fx = 4.5 * sin(Float(25) * .pi / 180)      // fronts ±25° (50° between them), 4.5 m, ear level
-              pos = [P3(x: -fx, y: 0, z: fz), P3(x: fx, y: 0, z: fz), P3(x: 0, y: 0, z: 4.0),       // centre on the chimney, 4 m
-                     P3(x: -0.4, y: 1.0, z: -0.68), P3(x: 0.4, y: 1.0, z: -0.68),                   // surrounds on the rear wall, acute, +1 m
-                     P3(x: -1.6, y: 1.45, z: 1.3), P3(x: 1.6, y: 1.45, z: 1.3)]                     // heights at the ceiling, 2.5 m, ahead of you
-              gainDB = .init(repeating: 0, count: 7); delayMS = .init(repeating: 0, count: 7)
-              aimAuto = [true, true, true, true, true, false, false]; aimDown = .init(repeating: 45, count: 7); aimAcross = [false, false, false, false, false, true, true]
-              note = "My room loaded — fronts read as ±25° (50° between them)" }
-            Button("Load 01:13") {   // read off Stuart's screenshot 12-24 01:13 (GBWW) — Ls/Rs height +1.0 assumed (not on screen)
-              W = 6; D = 5; H = 3; seatBack = 0.6; seatLeft = 3; earY = 1.2; roomOn = true; reflDB = -6; tailOn = true; tailDB = 0; rt60 = 0.2; autoRT = false
-              subOn = true; subDB = 6; pattern = 0; mode = 0
-              pos = [P3(x: -2.77, y: 0, z: 4.18), P3(x: 2.77, y: 0, z: 4.18), P3(x: 0, y: 0, z: 4.23), P3(x: -1.59, y: 1.0, z: -0.31), P3(x: 1.59, y: 1.0, z: -0.31),
-                     P3(x: -2.75, y: 1.8, z: 1.46), P3(x: 2.75, y: 1.8, z: 1.46)]
-              gainDB = .init(repeating: 0, count: 7); delayMS = .init(repeating: 0, count: 7)
-              aimAuto = [true, true, true, true, true, false, false]; aimDown = .init(repeating: 45, count: 7); absDB = [0, 0, 0, 0, 0]
-              note = "01:13 loaded (Ls/Rs height +1.0 assumed)" } } }
-          HStack { Button("Centre me") { seatLeft = W / 2 }
-                   Button("Paste settings") { if let t = NSPasteboard.general.string(forType: .string) { pasteSettings(t) } } }
-          /* ★★★ 12-26 A/B, loudness matched: paste, let the room rebuild, then measure the match again from where it is playing */
-          HStack {
-            Button("A: App (v6)") { abLoad(Self.abAText, "A — the app (7158, v6)") }
-            Button("B: v7 Atmos heights") { abLoad(Self.abBText, "B — v7 Atmos heights") }
-          }
-          Button("Load front room") {   // Stuart 12-24: 4 m seat→TV, 5 m wide; ceiling 2.4 + ear 1.0 + 0.5 m behind the seat are GUESSES
-            W = 5; D = 4.5; H = 2.4; seatBack = 0.5; seatLeft = 2.5; earY = 1.0; roomOn = true; reflDB = 0
-            pos[3] = P3(x: -1.0, y: 0, z: -0.45); pos[4] = P3(x: 1.0, y: 0, z: -0.45)
-            for i in 0..<NS where pos[i].y > 1.35 { pos[i].y = 1.35 }
-            note = "Front room loaded (ceiling 2.4 m and ear 1.0 m are guesses)" }
-          let out = e.outside()
-          if !out.isEmpty { Text("⚠︎ Outside the room: " + out.joined(separator: ", ") + " — their reflections are not real").font(.caption).foregroundColor(.orange) }
-          Text(zip(["wall R", "wall L", "front", "back", "floor", "ceiling"], e.reflectionList(sel)).map { String(format: "%@ +%.1f ms", $0.0, $0.1) }.joined(separator: "   "))
-            .font(.caption2.monospaced()).foregroundColor(.gray).fixedSize(horizontal: false, vertical: true)
-          Divider()
-          Text("APPLE'S ROOM").font(.caption.bold())
-          Picker("Preset", selection: $aPreset) { Text("Small").tag(0); Text("Medium").tag(1); Text("Large").tag(2); Text("Hall").tag(3); Text("Plate").tag(4) }
-          row("Reverb blend", $aBlend, 0...1, "%.2f")
-          Divider()
-          Toggle(isOn: $matchLoud) { Text(String(format: "Match ours to the stereo's loudness, per file (now %+.1f dB)", e.matchDB)) }
-            .onChange(of: matchLoud) { v in e.matchOn = v; UserDefaults.standard.set(v, forKey: "steer.match"); e.apply() }
-          Text("Sound sent up to the heights")
-          Picker("", selection: $hStrict) { Text("full").tag(0.5); Text("high").tag(1.0); Text("medium").tag(1.5); Text("low").tag(2.5) }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 340)
-            .onChange(of: hStrict) { v in VibeUpmix51.heightStrict = Float(v); UserDefaults.standard.set(v, forKey: "steer.hstrict"); if let u = e.curURL { e.load(u) } }
-          Text("Each step down keeps more of the snare, guitars and voices (green in the picture) in front; cymbal shimmer and rain (blue) still go up. Full = as tuned. Heard at once.")
-            .font(.caption).foregroundStyle(.secondary)
-          Toggle("Decorrelate the heights (their phase scrambled, so the front cymbals' copy up there cannot comb with them)", isOn: $hDecor)
-            .onChange(of: hDecor) { v in e.heightDecor = v; UserDefaults.standard.set(v, forKey: "steer.hdecor"); e.manage(on: e.managed, fc: e.xoverHz) }
-          Toggle("Short height scramble (the default: rain, drums and choirs stay clean. Off = a longer trail behind and above — reloads the song)", isOn: $shortScr).onChange(of: shortScr) { _ in setShort() }
-          Toggle("Steady heights (their share changes slowly, not with every cymbal hit, so the cymbals stop moving — reloads the song)", isOn: $hSteady)
-            .onChange(of: hSteady) { v in VibeUpmix51.steadyHeights = v; UserDefaults.standard.set(v, forKey: "steer.hsteady"); if let u = e.curURL { e.load(u) } }
-          Toggle("LFE in ours (5.1 files; the fold to stereo has none)", isOn: $lfeOurs)
-            .onChange(of: lfeOurs) { v in e.lfeOn = v; UserDefaults.standard.set(v, forKey: "steer.lfe"); if let u = e.curURL { e.load(u) } }
-          row("Level ours", $trimO, -12...12, "%+.0f dB"); row("Level Apple", $trimA, -12...12, "%+.0f dB")
-          Text("Extra delay and our room apply to Ours only.").font(.caption2).foregroundColor(.gray)
-        }.padding(.trailing, 12) }.frame(width: 400)
-      }
-    }
-    .padding(16)
+  // ── ★★★ 12-29 SETTINGS IN HIS FOUR GROUPS (Stuart: "Speakers · AV Receiver · Room (including head model) · Upmix options"), for anyone, not the workshop it was. Plain names, no makers' names
+  //    (YPAO = Room Optimiser), nothing that does nothing while the sound plays. Heard at once; closing the window keeps it.
+  static let NAMES = ["L": "Left", "R": "Right", "C": "Centre", "Ls": "Left side", "Rs": "Right side", "Lb": "Left rear", "Rb": "Right rear", "Ltf": "Left top front", "Rtf": "Right top front", "Ltr": "Left top rear", "Rtr": "Right top rear"]
+  static let HEADS = ["KEMAR": "Head and shoulders", "KU100": "Head only", "H3": "Person 1", "H4": "Person 2", "H5": "Person 3"]
+  func slide<V: BinaryFloatingPoint>(_ t: String, _ v: Binding<V>, _ r: ClosedRange<Double>, _ st: Double, _ f: String, _ tip: String = "", done: (() -> Void)? = nil) -> some View {
+    VStack(alignment: .leading, spacing: 4) { LabeledContent(t) { HStack { Slider(value: Binding(get: { Double(v.wrappedValue) }, set: { v.wrappedValue = V($0) }), in: r, step: st) { ed in if !ed { done?() } }.labelsHidden().accessibilityLabel(t); Text(String(format: f, Double(v.wrappedValue))).monospacedDigit().frame(width: 66, alignment: .trailing) }.frame(width: 290) }; if !tip.isEmpty { why(tip) } } }
+  /** ★ 12-29 what it does AND what it costs, always in sight (Stuart: "things need clear explanations: Room tail gives the speakers an in room feel but adds a slight reverb effect") */
+  func why(_ t: String) -> some View { Text(t).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+  func onOff(_ t: String, _ v: Binding<Bool>, _ sub: String = "") -> some View { Toggle(isOn: v) { VStack(alignment: .leading, spacing: 2) { Text(t); if !sub.isEmpty { why(sub) } } } }
+  func remanage() { e.manage(on: e.managed, fc: e.xoverHz) }
+  var speakerPicker: some View { Picker("Speaker", selection: $sel) { ForEach(0..<NS, id: \.self) { Text(Self.NAMES[SPK[$0]] ?? SPK[$0]).tag($0) } } }
+  @ViewBuilder var speakersTab: some View {
+    let up = Binding(get: { pos[sel].y }, set: { v in pos[sel].y = v; if link, let j = PAIRS[sel] { pos[j].y = v } })
+    let away = Binding<Float>(get: { let q = pos[sel]; return sqrt(q.x * q.x + q.y * q.y + q.z * q.z) }, set: { v in let q = pos[sel], k = v / max(1e-4, sqrt(q.x * q.x + q.y * q.y + q.z * q.z)); pos[sel] = P3(x: q.x * k, y: q.y * k, z: q.z * k); if link, let j = PAIRS[sel] { pos[j] = P3(x: -pos[sel].x, y: pos[sel].y, z: pos[sel].z) } })
+    Section("Layout") { ForEach(0..<Self.PLACES.count, id: \.self) { k in Button { pick(k) } label: { HStack(alignment: .firstTextBaseline) { Image(systemName: place == k ? "largecircle.fill.circle" : "circle").foregroundStyle(place == k ? Color.accentColor : .secondary)
+        VStack(alignment: .leading, spacing: 2) { Text(Self.PLACES[k].name); Text(Self.PLACES[k].what).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }; Spacer(minLength: 0) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(place == k ? .isSelected : []) }
+      if place == nil { Text("Speakers moved by hand").foregroundStyle(.secondary) } }
+    Section("Position") { speakerPicker; onOff("Move left and right together", $link, "Keeps the two sides matched. Turn it off to place one speaker by itself")
+      slide("Distance", away, 0.3...6, 0.05, "%.2f m", "How far this speaker is from you. Closer sounds more direct; farther lets you hear more of the room"); slide("Height", up, -1.5...2.5, 0.05, "%+.2f m", "How far above or below your ears it sits")
+      onOff("Point at me", Binding(get: { aimAuto[sel] }, set: { v in aimAuto[sel] = v; if link, let k = PAIRS[sel] { aimAuto[k] = v } }), "Aims the speaker straight at your seat for the clearest sound. Off, you choose its tilt, which sounds softer and more spread out")
+      if !aimAuto[sel] { slide("Tilt down", Binding(get: { aimDown[sel] }, set: { v in aimDown[sel] = v; if link, let k = PAIRS[sel] { aimDown[k] = v } }), 0...90, 5, "%.0f°", "0° faces straight ahead, 90° fires at the floor")
+        onOff("Fire across the room", Binding(get: { aimAcross[sel] }, set: { v in aimAcross[sel] = v; if link, let k = PAIRS[sel] { aimAcross[k] = v } }), "As if fixed to a side wall and facing the other one. Wider, but less exact") } }
+    Section("Type") { Picker("All speakers", selection: $pattern) { Text("Wide").tag(0); Text("All round").tag(1); Text("Cone").tag(2) }.pickerStyle(.segmented)
+      why("How each speaker spreads its sound. Wide fills the room evenly, All round sends it everywhere and brings out more of the room, and Cone is the most focused")
+      onOff("Treble narrows off to the side", $beam, "Real speakers lose treble to the sides. On sounds more like real speakers in a room, but a little less bright") } }
+  @ViewBuilder var receiverTab: some View {
+    Section("Room Optimiser") { HStack { VStack(alignment: .leading, spacing: 2) { Text(e.ypaoBusy ? "Measuring…" : "Calibrate the speakers"); why("Runs an automatic calibration of the speakers from your virtual seat, as an AV receiver does. It adjusts the level, EQ and time delay of each speaker. Run it every time you change speaker positions, the room or the head model") }; Spacer(); Button("Run") { optimise() }.disabled(e.ypaoBusy) }
+      if !e.ypaoCurves.isEmpty { onOff("Room correction", $ypaoEQ, "Evens out the tone the room adds, so every speaker sounds alike. Off, you hear more of the room's own character").onChange(of: ypaoEQ) { _ in push(); remanage() } } }
+    Section("Levels") { speakerPicker
+      slide("Level", Binding(get: { gainDB[sel] }, set: { v in let q = (v * 10).rounded() / 10; gainDB[sel] = q; if link, let k = PAIRS[sel] { gainDB[k] = q } }), -20...10, 0.5, "%+.1f dB", "How loud this one speaker is. The Room Optimiser sets it for you; change it to taste")
+      slide("Delay", Binding(get: { delayMS[sel] }, set: { v in delayMS[sel] = v; if link, let k = PAIRS[sel] { delayMS[k] = v } }), 0...50, 0.1, "%.1f ms", "Holds a near speaker back so its sound reaches you with the others. Too much is heard as an echo") }
+    Section("Bass") { onOff("Subwoofer", $subOn, "Plays the deep bass for every speaker. Off, the speakers play their own bass, and it is lighter"); if subOn { slide("Subwoofer level", $subDB, -12...12, 0.5, "%+.1f dB", "More gives weight and rumble; too much sounds boomy and covers voices"); slide("Crossover", $xover, 40...200, 10, "%.0f Hz", "Below this the subwoofer takes over from the speakers. Higher gives it more to do; too high and voices can sound thick") { e.manage(on: subOn, fc: Double(xover)) } }
+      onOff("Small centre speaker", $centreSmall, "Sends the centre's bass to the left and right, as if it were a small speaker. Voices are cleaner, but have less weight"); if centreSmall { slide("Centre crossover", $centreHz, 60...250, 10, "%.0f Hz", "Below this the centre's bass goes to the left and right") { e.centreHz = Double(centreHz); e.manage(on: subOn, fc: Double(xover)) } }
+      onOff("Film effects channel (LFE)", $lfeOurs, "The deep rumbles that films carry on their own channel. Off is calmer, for late at night").onChange(of: lfeOurs) { v in e.lfeOn = v; UserDefaults.standard.set(v, forKey: "steer.lfe") }
+      slide("Bass fullness", $dipFill, 0...9, 0.5, "%+.1f dB", "Puts back the warmth the front wall takes away. More gives guitars and drums body; too much sounds woolly") { e.dipFillDB = dipFill; remanage() }
+      if dipFill > 0 { onOff("Fullness on wide sounds only", $dipWide, "Keeps voices in the middle clean, and warms only what is spread wide").onChange(of: dipWide) { v in if e.dipFillWide != v { e.dipFillWide = v; remanage() } }
+        onOff("Leave the sides and rears out of it", $rearNoFill, "They are not near the front wall, so they may not need it. Thinner around you, but clearer").onChange(of: rearNoFill) { _ in setRears() } } }
+    Section("Tone") { onOff("Speaker tone correction", $toneCal, "Puts back tone the head model takes away, on every ear-level speaker. Off sounds duller"); slide("Body", $midFillPct, 0...150, 25, "%.0f %%", "Fills out voices and guitars, which speakers in a room can thin out. Too much sounds forward and boxy") { e.midFill = midFillPct / 100; remanage() }
+      slide("Front air", $frontAir, 0...6, 0.5, "%+.1f dB", "Adds bite to cymbals and strings on the left and right. Too much sounds sharp") { e.frontAirDB = frontAir; remanage() }; slide("Sparkle", $spark, 0...9, 0.5, "%+.1f dB", "Lifts the very top, for shimmer and air. Too much can bring out hiss") { setSpark(spark) }
+      onOff("Air and sparkle on the sides and rears too", $rearAir, "Makes what is around you as bright as the front. It can draw your attention behind you").onChange(of: rearAir) { _ in setRears() }
+      slide("Height cue", $heightCue, 0...200, 25, "%.0f %%", "Shapes the tone of the overhead speakers so your ears place them above you. Too much makes them sound coloured") { e.heightCue = heightCue / 100; remanage() } }
+    Section("Multichannel") { onOff("Natural voices", $v.avoices, "Evens out the centre speaker, so dialogue and lead vocals sound natural instead of coloured by the room"); slide("Room on voices", $v.avroom, 0...100, 10, "%.0f %%", "Puts the centre voice in the room with everything else. More sounds farther away and echoey; 0 is clear and close")
+      onOff("Solid positions", $v.solid, "Sounds shared by several speakers down one side come from one clear spot, instead of blurring or landing in your head. It adds a slight delay"); if v.solid { slide("Distance", $v.away, 0...18, 1, "%.0f", "How far away those sounds seem. More is farther, but less direct") } }
+    Section("Delay") { onOff("Game mode", Binding(get: { v.game }, set: { v.askGame($0) }), "The sound arrives sooner, for games. It is more likely to skip, so leave it off for music and films. Bluetooth headphones add their own delay, which this cannot remove") } }
+  @ViewBuilder var roomTab: some View {
+    Section("Your head") { Picker("Head model", selection: Binding(get: { headSel }, set: { setHead($0) })) { ForEach(["KEMAR", "KU100", "H3", "H4", "H5"], id: \.self) { Text(Self.HEADS[$0] ?? $0).tag($0) } }
+      Text("Everyone's ears are different. Try each one and keep the one that sounds most outside your head.").font(.callout).foregroundStyle(.secondary) }
+    Section("Room") { LabeledContent("Start from") { Menu("Choose…") {
+        Button("Small room") { W = 4.5; D = 4.5; H = 2.5; seatBack = 1.4; seatLeft = 2.25; earY = 1.1; roomOn = true; absDB = [-3, -1, -8, -6, -1]; autoRT = true; reflDB = -5.9; tailOn = false; tailDB = -20; roomNote("Small room: close and clear, the default") }
+        Button("Living room") { W = 6; D = 5; H = 2.5; seatBack = 1.5; seatLeft = 3; earY = 1.1; roomOn = true; absDB = [-3, -1, -10, -6, -1]; autoRT = true; reflDB = -5.8; tailOn = true; tailDB = -20; roomNote("Living room: larger and furnished, with a little echo") }
+        Button("Listening room") { W = 5.5; D = 7; H = 2.8; seatBack = 2.6; seatLeft = 2.75; earY = 1.2; roomOn = true; absDB = [-8, -6, -10, -6, -8]; autoRT = false; rt60 = 0.26; reflDB = -8; tailOn = true; tailDB = -22; roomNote("Listening room: a treated hi-fi room, with a short, even echo") }
+        Button("Mixing room") { W = 5.5; D = 6.5; H = 3; seatBack = 2.5; seatLeft = 2.75; earY = 1.2; roomOn = true; absDB = [-10, -8, -12, -6, -10]; autoRT = false; rt60 = 0.3; reflDB = -8; tailOn = true; tailDB = -22; roomNote("Mixing room: a well-damped studio, dry and exact") }
+        Button("No room") { roomOn = false; tailOn = false; note = "No room: only the speakers. Very clear, but it can sound inside your head" } }.fixedSize() }
+      slide("Width", $W, 2...12, 0.1, "%.1f m"); slide("Length", $D, 2...12, 0.1, "%.1f m"); slide("Height", $H, 2...6, 0.1, "%.1f m"); why("A small room sounds close and tight. A big one sounds more spacious, with later echoes") }
+    Section("Your seat") { slide("From the back wall", $seatBack, 0.2...8, 0.1, "%.1f m"); slide("From the left wall", $seatLeft, 0.2...10, 0.1, "%.1f m"); slide("Ear height", $earY, 0.5...1.8, 0.05, "%.2f m"); why("Where you sit changes which echoes reach you first. Close to the back wall gives more bass and more echo from behind"); Button("Centre my seat") { seatLeft = W / 2 } }
+    Section("Echo") { onOff("Wall reflections", $roomOn, "The first echoes off the walls, floor and ceiling. They put the sound outside your head; without them it is clearer, but can sound inside it"); if roomOn { slide("Reflections", $reflDB, -30...0, 0.1, "%.1f dB", "How strong those echoes are. More sounds like a real room, but less crisp")
+        onOff("Room tail", $tailOn, "Gives the speakers an in-room feel, but adds a slight reverb effect"); if tailOn { slide("Tail level", $tailDB, -20...10, 1, "%+.0f dB", "How loud that reverb is. Keep it low for clear voices"); onOff("Length from the surfaces", $autoRT, "Works out how long the reverb lasts from the room's size and surfaces. Off, you set it"); if !autoRT { slide("Tail length", $rt60, 0.1...1.5, 0.05, "%.2f s", "How long the reverb takes to die away. Longer is grander, but muddier") } } } }
+    if roomOn { Section("Surfaces") { why("How much sound each surface soaks up. 0 dB is bare and hard, like glass or tiles: a livelier room. Higher is soft, like curtains or carpet: a calmer, clearer one"); slide("Side walls", soak(0), 0...20, 1, "%.0f dB"); slide("Front wall", soak(1), 0...20, 1, "%.0f dB"); slide("Back wall", soak(2), 0...20, 1, "%.0f dB"); slide("Floor", soak(3), 0...20, 1, "%.0f dB"); slide("Ceiling", soak(4), 0...20, 1, "%.0f dB") } } }
+  func soak(_ i: Int) -> Binding<Float> { Binding(get: { -absDB[i] }, set: { absDB[i] = -$0 }) }
+  @ViewBuilder var upmixTab: some View {
+    Section("Stereo") { why("7.1.4 Upmix spreads stereo over all the speakers around and above you. Passthrough leaves it exactly as it was made"); Picker("Stereo music and video", selection: $v.stereoUp) { Text("7.1.4 Upmix").tag(true); Text("Passthrough").tag(false) }.pickerStyle(.segmented); if !v.stereoUp { why("Choose 7.1.4 Upmix to use the settings below") } }
+    Group { Section("Voices") { onOff("Centre speaker", $v.stereoCentre, "Plays voices from a speaker of their own, firmly in front. Off, the left and right share them: wider, but less anchored"); onOff("Natural voices", $v.voices, "Evens out speech and lead vocals, so they sound natural instead of coloured by the room"); if v.voices { slide("Room on voices", $v.vroom, 0...100, 10, "%.0f %%", "Puts voices in the room with the music. More sounds farther away and echoey; 0 is clear and close") } }
+      Section("Around you") { slide("Sides and rears", $spreadPct, 0...100, 5, "%.0f %%", "How much of a wide sound may move to the sides and behind you. More surrounds you; less keeps the band in front") { setSpread() }; onOff("Keep doubled guitars in front", $dblOn, "Rock guitars recorded twice, one each side, stay at the front instead of wrapping around you").onChange(of: dblOn) { _ in setSpread() } }
+      Section("Above you") { slide("Heights", $spreadHPct, 0...100, 5, "%.0f %%", "How much of a wide sound may rise overhead. More is taller and airier; less keeps it at ear level") { setSpread() }
+        Picker("Sound sent up", selection: $hStrict) { Text("Most").tag(0.5); Text("More").tag(1.0); Text("Normal").tag(1.5); Text("Least").tag(2.5) }.pickerStyle(.segmented).onChange(of: hStrict) { v in VibeUpmix51.heightStrict = Float(v); UserDefaults.standard.set(v, forKey: "steer.hstrict") }
+        why("What may go overhead. Most lets instruments rise too; Least sends up only the airy sounds, such as rain, applause and echo")
+        onOff("Steady heights", $hSteady, "Cymbals stay put instead of jumping up with every hit. Off is livelier, but restless").onChange(of: hSteady) { v in VibeUpmix51.steadyHeights = v; UserDefaults.standard.set(v, forKey: "steer.hsteady") }
+        onOff("Separate the heights", $hDecor, "Makes the overhead sound different enough not to blur the cymbals in front. It adds a very short trail to sounds above you").onChange(of: hDecor) { v in e.heightDecor = v; UserDefaults.standard.set(v, forKey: "steer.hdecor"); remanage() }
+        if hDecor { onOff("Longer trail above and behind", Binding(get: { !shortScr }, set: { shortScr = !$0; setShort() }), "Bigger and more spacious, but drums, rain and choirs are less clean") } } }.disabled(!v.stereoUp) }
+  var window: some View {
+    HStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack { VStack(alignment: .leading, spacing: 2) { Text(v.on ? "Playing to \(v.outName)" : "Not playing").font(.headline); Text(v.note.isEmpty ? " " : v.note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }; Spacer(); if !v.on && !v.onCall { Button("Start") { v.start(e, settingsText) } } }
+        roomBar
+        Pad(pos: $pos, sel: $sel, link: link, room: (W, D, seatBack, seatLeft)).frame(minWidth: 380, minHeight: 230, maxHeight: .infinity).clipped()
+        Text("Drag a speaker to move it").font(.callout).foregroundStyle(.secondary)
+        if v.on || SNAP != nil { RoomView(about: settingsText(), playing: playing).frame(minWidth: 380, minHeight: 200, maxHeight: .infinity).background(Color(white: 0.1)).clipShape(RoundedRectangle(cornerRadius: 12)) }
+        if !note.isEmpty { Text(note).fixedSize(horizontal: false, vertical: true) }
+        let out = e.outside(); if !out.isEmpty && roomOn { Label("Outside the room: " + out.map { Self.NAMES[$0] ?? $0 }.joined(separator: ", ") + ". Move them in, or make the room bigger", systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        if let u = undo, !e.ypaoBusy { Button(u.what) { undoIt() } }
+        Text("Dolby, Dolby Atmos, DTS:X and Auro-3D are trademarks of their owners, who have not made or approved VibeSurround.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }.padding(16).frame(minWidth: 412)
+      Divider()
+      VStack(spacing: 0) { Picker("", selection: $tab) { Text("Speakers").tag(0); Text("AV Receiver").tag(1); Text("Room").tag(2); Text("Upmix").tag(3) }.pickerStyle(.segmented).labelsHidden().padding([.horizontal, .top], 16)
+        Form { switch tab { case 0: speakersTab; case 1: receiverTab; case 2: roomTab; default: upmixTab } }.formStyle(.grouped).id(tab) }.frame(width: 520)
+    }.frame(minHeight: 740).background(Color(nsColor: .windowBackgroundColor)).tint(.accentColor)
+  }
+  var started: some View { window
     .onAppear { if let c = UserDefaults.standard.array(forKey: ypaoKey(e.headName)) as? [[Double]], c.count == NS { e.setYPAOCurves(c.map { $0.map { Float($0) } }) }
       e.matchOn = matchLoud; e.lfeOn = lfeOurs; e.heightDecor = hDecor; VibeUpmix51.heightStrict = Float(hStrict); VibeUpmix51.steadyHeights = hSteady; push()
       let env = ProcessInfo.processInfo.environment
       // ★ 12-25 YOUR LAST SETTINGS, not "App now", at every start (they were lost at each relaunch); App now is a button
       if env["STEER_SETTINGS"] == nil {
         if let saved = UserDefaults.standard.string(forKey: "steer.settings") { pasteSettings(saved)
-          autoCentre = UserDefaults.standard.object(forKey: "steer.autoCentre") as? Bool ?? true; note = "Your last settings" }
-        else if NS == 7 { loadAppNow() } else { loadGeneric() }
+          autoCentre = UserDefaults.standard.object(forKey: "steer.autoCentre") as? Bool ?? true; note = "" }
+        
         restored = true }
       if let sp = env["STEER_SETTINGS"], let bk = env["STEER_BAKE"], let st = try? String(contentsOfFile: sp, encoding: .utf8) {
         pasteSettings(st)
@@ -2270,47 +1939,51 @@ sub on +4.7 dB · reflections on -14.7 dB · room 6.0 × 5.0 × 2.5 m · level o
           exit(0) } } }
     /* ★★ 12-27 VIBESURROUND'S SETTINGS (Stuart: "it simply lives in the menubar then you open the settings and the full steer settings appears"): opened by the
      *  menu bar app with --tune: live at once; closing the window sends the room and hands the sound back. */
-    .onAppear { if TUNING { showLive = true; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if ProcessInfo.processInfo.environment["STEER_LIVEFAKE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { NSApp.windows.first { $0.styleMask.contains(.titled) && !($0 is NSPanel) }?.close() }; return }   // test: close itself
-      if Live.shared.installed && !Live.shared.on { Live.shared.start(e, settingsText) } } } }
+    .onReceive(tick) { _ in let pl = v.playing; if pl != playing { playing = pl }; if !opened.isEmpty { let c = roomKey() != opened; if c != changed { changed = c } } }
+    .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { opened = roomKey() }; if TUNING { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if ProcessInfo.processInfo.environment["STEER_LIVEFAKE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { NSApp.windows.first { $0.styleMask.contains(.titled) && !($0 is NSPanel) }?.close() }; return }   // test: close itself
+      if !Live.shared.on { Live.shared.start(e, settingsText) } } } }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in guard TUNING, let w = n.object as? NSWindow, w.styleMask.contains(.titled), !(w is NSPanel) else { return }
-      saveIfChanged(); if !e.ypaoBusy, let f = e.roomFile(settingsText()) { try? f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) }
+      sendRoom()
       Live.shared.stop(); DispatchQueue.main.async { NSApp.terminate(nil) } }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in if TUNING && (Live.shared.on || Live.shared.onCall) { saveIfChanged(); if !e.ypaoBusy, let f = e.roomFile(settingsText()) { try? f.write(RoomFile.url); DistributedNotificationCenter.default().postNotificationName(VS_ROOM, object: nil, userInfo: nil, deliverImmediately: true) }; Live.shared.stop() } }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in if TUNING && (Live.shared.on || Live.shared.onCall) { sendRoom(); Live.shared.stop() } }
     .onAppear { if let o = ProcessInfo.processInfo.environment["STEER_ROOMOUT"], o.hasSuffix(".vibesurround") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let f = e.roomFile(settingsText()) { try? f.write(URL(fileURLWithPath: o)); print("room ok", f.up.count, f.sur.lv, f.vol, f.bass) } else { print("no room") }; exit(0) } } }
     .onAppear { if let o = ProcessInfo.processInfo.environment["STEER_ROOMOUT"], !o.hasSuffix(".vibesurround") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print(settingsText()); e.roomOut(o); exit(0) } } }
     .onAppear { if ProcessInfo.processInfo.environment["STEER_POKE"] != nil { let q: [(String, () -> Void)] = [("tail on +0", { tailOn = true; tailDB = 0 }), ("tail +10", { tailDB = 10 }), ("decay by hand 0.5 s", { autoRT = false; rt60 = 0.5 }), ("reflections -20", { reflDB = -20 }), ("width 7", { W = 7 }), ("depth 7", { D = 7 }), ("side walls -15", { absDB[0] = -15 }), ("Rs +6", { gainDB[4] = 6 }), ("sub -10", { subDB = -10 }), ("room off", { roomOn = false }), ("end", {})]
       for (i, x) in q.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + 4 + 1.6 * Double(i)) { print("→", x.0); fflush(stdout); x.1() } } } }
     .onAppear { if let o = ProcessInfo.processInfo.environment["STEER_LOUNGE"] { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { e.loungeRoom { f, dry in if let f { try? dry?.write(URL(fileURLWithPath: o + ".dry")); try? f.write(URL(fileURLWithPath: o)); print("lounge ok") } else { print("no lounge") }; exit(0) } } } }
+    .onAppear { if SNAP != nil, ProcessInfo.processInfo.environment["STEER_TRY"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { tryAll() } } else if let o = SNAP, ProcessInfo.processInfo.environment["STEER_HOLD"] == nil { DispatchQueue.main.async { for w in NSApp.windows { w.setFrame(NSRect(x: -9000, y: -9000, width: ProcessInfo.processInfo.environment["STEER_BIG"] != nil ? 1512 : 1040, height: ProcessInfo.processInfo.environment["STEER_BIG"] != nil ? 940 : ProcessInfo.processInfo.environment["STEER_SMALL"] != nil ? 768 : 1750), display: false) } }
+      for k in 0..<4 { DispatchQueue.main.asyncAfter(deadline: .now() + 2 + 1.5 * Double(k)) { tab = k; if k == 3, let r = rooms.first { cur = r; W = 5.8; pos[3].x = -3; note = "Room Optimiser: levels, EQ and time delays set"; undo = (settingsText(), nil, e.headName, v.sliders(), "Undo Room Optimiser") }; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if let h = NSApp.windows.first(where: { $0.styleMask.contains(.titled) })?.contentView, let r = h.bitmapImageRepForCachingDisplay(in: h.bounds) { h.cacheDisplay(in: h.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: o + "-\(k).png")); print("picture", k, h.bounds.size, "place", place ?? -1) }; if k == 3 { exit(0) } } } } } }
     .onAppear { if ProcessInfo.processInfo.environment["STEER_YPAOTWICE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { let t0 = Date(); for k in 0..<2 { e.virtualYPAO { lv, sdb, _ in
       print("YPAO", k, String(format: "%.1f s", Date().timeIntervalSince(t0)), lv, sdb ?? -99, "paused", e.paused, "busy", e.ypaoBusy); fflush(stdout) } } } } }
+  }
+  var body: some View { started
     .onChange(of: pos) { _ in push() }.onChange(of: gainDB) { _ in push() }.onChange(of: delayMS) { _ in push() }
     .onChange(of: mode) { _ in push() }.onChange(of: subDB) { _ in push() }.onChange(of: subOn) { v in push(); e.manage(on: v, fc: Double(xover)) }
     .onChange(of: trimO) { _ in push() }.onChange(of: trimA) { _ in push() }.onChange(of: roomOn) { _ in push() }
     .onChange(of: W) { _ in push() }.onChange(of: D) { _ in push() }.onChange(of: H) { _ in push() }.onChange(of: reflDB) { _ in push() }.onChange(of: cReflOwn) { _ in push() }.onChange(of: cReflDB) { _ in push() }.onChange(of: aimAuto) { _ in push() }.onChange(of: aimDown) { _ in push() }.onChange(of: aimAcross) { _ in push() }.onChange(of: pattern) { _ in push() }.onChange(of: beam) { _ in push() }.onChange(of: tailOn) { _ in push() }.onChange(of: tailDB) { _ in push() }.onChange(of: rt60) { _ in push() }.onChange(of: absDB) { _ in push() }.onChange(of: autoRT) { _ in push() }.onChange(of: calibrated) { _ in push() }.onChange(of: speakerEQ) { _ in push() }.onChange(of: toneCal) { _ in e.toneExHeights = toneCal && toneExH; push(); e.manage(on: e.managed, fc: e.xoverHz) }.onChange(of: toneExH) { _ in e.toneExHeights = toneCal && toneExH; push(); e.manage(on: e.managed, fc: e.xoverHz) }.onChange(of: toneTop) { _ in e.setTone(keepTop: toneTop, airDb: Double(toneAir)) }.onChange(of: earY) { _ in push() }.onChange(of: seatLeft) { _ in push() }.onChange(of: seatBack) { _ in push() }
-    .onChange(of: centreSmall) { v in e.centreSmall = v; e.centreHz = Double(centreHz); e.manage(on: subOn, fc: Double(xover)); note = v ? String(format: "Small centre — its bass under %.0f Hz to the fronts", centreHz) : "Centre full range (as the app today)" }
+    .onChange(of: centreSmall) { v in e.centreSmall = v; e.centreHz = Double(centreHz); e.manage(on: subOn, fc: Double(xover)); note = "" }
     .onChange(of: e.loads) { _ in
-      if e.fileHasCentre && autoCentre { if centreChoice == nil { centreChoice = centreOn }; if !centreOn { centreOn = true; note = "Centre speaker on — this file has its own centre channel" } }
+      if e.fileHasCentre && autoCentre { if centreChoice == nil { centreChoice = centreOn }; if !centreOn { centreOn = true } }
       else if let c = centreChoice { centreChoice = nil; centreOn = c } }
     // ★ 12-27 live input carries a real centre channel: its speaker on while it plays, his choice back after (as for a 5.1 file)
     .onReceive(Live.shared.$on.removeDuplicates().dropFirst()) { v in
       if v { if autoCentre { if centreChoice == nil { centreChoice = centreOn }; centreOn = true } } else if let c = centreChoice { centreChoice = nil; centreOn = c } }
-    .onChange(of: centreOn) { v in e.centreOff = !v; e.manage(on: subOn, fc: Double(xover)); note = v ? "Centre speaker on" : "Centre off — into the fronts, as a parametric-stereo station" }
+    .onChange(of: centreOn) { v in e.centreOff = !v; e.manage(on: subOn, fc: Double(xover)) }
     .onChange(of: aBlend) { _ in push() }.onChange(of: aPreset) { v in e.applePreset(v) }
-    .onDrop(of: [.fileURL], isTargeted: nil) { items in
-      _ = items.first?.loadObject(ofClass: URL.self) { u, _ in if let u { e.load(u) } }; return true
-    }
   }
 }
 
+let SNAP = ProcessInfo.processInfo.environment["STEER_SNAP"]   // test: pictures of the four groups, off the screen, no sound card touched
 let TUNING = CommandLine.arguments.contains("--tune")
 @main struct SteerApp: App {
   init() {
+    UserDefaults.standard.register(defaults: ContentView.tuned)   // ★ 12-29 his tuning is the default: before anything reads a setting (the layout and the head are read once)
     UserDefaults.standard.set(true, forKey: "ApplePersistenceIgnoreState")   // ★ 12-25 a window macOS remembered as closed never came back (batch renders hung with no window)
     // ★ 12-25 a batch render is invisible: no Dock icon, never takes focus (Stuart clicked a test window's buttons by accident)
     if Bundle.main.bundlePath.hasSuffix(".app") { let i = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath); i.size = NSSize(width: 512, height: 512); NSApplication.shared.applicationIconImage = i }   // ★ 12-29 the Dock kept an old icon through its own restart: hand it ours (it comes at 32 points: ask for 512, or the Dock blows up the small one)
-    NSApplication.shared.setActivationPolicy(ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil ? .regular : .prohibited); if ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil { NSApplication.shared.activate(ignoringOtherApps: true) } }
+    NSApplication.shared.setActivationPolicy(ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil && SNAP == nil ? .regular : .prohibited); if ProcessInfo.processInfo.environment["STEER_SETTINGS"] == nil && ProcessInfo.processInfo.environment["STEER_ROOMOUT"] == nil && SNAP == nil { NSApplication.shared.activate(ignoringOtherApps: true) } }
   // ★ 12-25 (Stuart: "it reset when i changed songs too"): a WindowGroup opens a SECOND window — a fresh view — for a file
   //   sent from outside; handlesExternalEvents sends it to the open one instead. (A `Window` scene was tried: closed once,
   //   it did not come back at the next launch — Steer ran with no window.) Settings are saved anyway (saveIfChanged).
-  var body: some Scene { WindowGroup("VibeSurround Settings") { ContentView().handlesExternalEvents(preferring: ["*"], allowing: ["*"]) }.handlesExternalEvents(matching: ["*"]) }
+  var body: some Scene { WindowGroup("VibeSurround Settings") { ContentView().handlesExternalEvents(preferring: ["*"], allowing: ["*"]) }.handlesExternalEvents(matching: ["*"]).defaultSize(width: 1040, height: 800) }
 }

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
-	<string>Steer</string>
+	<string>VibeSurround Settings</string>
 	<key>CFBundleIconFile</key>
 	<string>SevenSpeakers</string>
 	<key>CFBundleIdentifier</key>

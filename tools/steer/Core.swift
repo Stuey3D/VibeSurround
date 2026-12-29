@@ -48,6 +48,12 @@ enum CA {
   static func isHeadphones(_ o: AudioObjectID) -> Bool { guard o != 0, uid(o) != LIVE_UID, channels(o, kAudioObjectPropertyScopeOutput) > 0 else { return false }
     let t = get(o, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0; if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return true }
     return t == kAudioDeviceTransportTypeBuiltIn && (get(o, kAudioDevicePropertyDataSource, UInt32(0), kAudioObjectPropertyScopeOutput) ?? 0) == 0x6864_706e }   // 'hdpn'
+  /* ★★★ 12-29 OFF = OUT OF THE SOUND MENU (Stuart: "the master off/on should hide it from the MacOS audio menu"): macOS's own way for a card to come and go is its box: given up, the
+   *  device leaves every list; taken, it is back. The card remembers it. The box itself is always there, so "installed" is asked of the box, never of the device. */
+  static func box() -> AudioObjectID? { var a = addr(kAudioHardwarePropertyBoxList), n: UInt32 = 0; let sys = AudioObjectID(kAudioObjectSystemObject); guard AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &n) == noErr, n > 0 else { return nil }
+    var v = [AudioObjectID](repeating: 0, count: Int(n) / 4); guard AudioObjectGetPropertyData(sys, &a, 0, nil, &n, &v) == noErr else { return nil }; return v.prefix(Int(n) / 4).first { str($0, kAudioBoxPropertyBoxUID) == LIVE_UID } }
+  static var installed: Bool { find(LIVE_UID) != nil || box() != nil }
+  @discardableResult static func show(_ v: Bool) -> Bool { guard let b = box() else { return false }; if get(b, kAudioBoxPropertyAcquired, UInt32(0)) == (v ? 1 : 0) { return true }; return set(b, kAudioBoxPropertyAcquired, UInt32(v ? 1 : 0)) }
   static func speakers() -> AudioObjectID? { all().first { channels($0, kAudioObjectPropertyScopeOutput) > 0 && !isHeadphones($0) && get($0, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBuiltIn } }
   /** ★ 12-28 LEAVING: macOS falls back to whatever was chosen last, and that was our card, over the speakers: headphones pulled out later = silence. So the speakers
    *  are chosen for a moment (muted), then the headphones: the card is third. */
@@ -189,6 +195,7 @@ final class LiveUp { let up = VibeUpmix51(height: false, top2: true, flat: true)
 /** ★★★ 12-28 WHEN TO SAY HOW LATE WE ARE (Stuart: "its fucked and killing my sound"): macOS restarts the card's sound for a moment at every change, and 1.13 took that
  *  for a shortage, held more, said so, restarted it again: once a second, for ever. So: once before the sound starts, then ONLY in silence, at most every 10 s, from
  *  the figures we chose and never from the measured queue. Never while anything plays. */
+let VS_SETGAME = Notification.Name("net.vibesdr.vibesurround.setgame")   // Settings asks for Game mode; the menu bar app does it and answers with VS_GAME
 let VS_GAME = Notification.Name("net.vibesdr.vibesurround.game")   // the switch was moved while Settings is open
 struct Teller { private(set) var told = 0.0; private var at = Date.distantPast
   mutating func start(_ card: AudioObjectID, _ ms: Double) -> Bool { told = 0; return say(card, ms) }
@@ -348,11 +355,28 @@ struct RoomFile: Codable {
   var v = 1, made: Date, about: String, sur: Side, st: Side, up: [UpFeed], foldC: Bool
   var steady: Bool, strict: Float, spread: Float, spreadH: Float, doubled: Bool
   var vol: Double, stereoUp: Bool, big: Bool, bass: Double, highs: Double, sbass: Double, solid: Bool?, away: Double?, room: [Float]?, shighs: Double?, voices: Bool?, vroom: Double?, avoices: Bool?, avroom: Double?, avol: Double?
+  var name: String? = nil, base: String? = nil, head: String? = nil, curves: [[Double]]? = nil, centre: Bool? = nil   // ★ 12-29 his own rooms: "" = Default, nil = not saved (base: the room it began as); the rest is what Settings needs to open it again
   func statics() { if let r = room { LiveSpectra.room = r }; VibeUpmix51.steadyHeights = steady; VibeUpmix51.heightStrict = strict; VibeUpmix51.spreadMax = spread; VibeUpmix51.spreadMaxH = spreadH; VibeUpmix51.doubled = doubled }
   static var url: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/VibeSurround/Room.vibesurround") }
   static func read(_ u: URL) -> RoomFile? { (try? Data(contentsOf: u)).flatMap { try? PropertyListDecoder().decode(RoomFile.self, from: $0) } }
   func write(_ u: URL) throws { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); let e = PropertyListEncoder(); e.outputFormat = .binary; try e.encode(self).write(to: u, options: .atomic) }
 }
+/** ★★★ 12-29 YOUR OWN ROOMS (Stuart: "save users own custom room and allow users to have multiple rooms they can switch between"): a file each, named by its name, whole: the filters the menu app plays and the
+ *  settings the window opens. Default is built in and cannot be written over. A change nobody saved is kept too, as one more room, so switching never loses it. */
+enum Rooms { static let DEF = "Default", UNS = "Unsaved changes"
+  static var home: URL { ProcessInfo.processInfo.environment["VS_ROOMS"].map { URL(fileURLWithPath: $0) } ?? RoomFile.url.deletingLastPathComponent() }   // (tests keep theirs elsewhere)
+  static var now: URL { home.appendingPathComponent("Room.vibesurround") }; static var unsaved: URL { home.appendingPathComponent("Unsaved.vibesurround") }; static var dir: URL { home.appendingPathComponent("Rooms") }
+  static func url(_ n: String) -> URL { dir.appendingPathComponent(n + ".vibesurround") }
+  static func names() -> [String] { ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "vibesurround" }.map { $0.deletingPathExtension().lastPathComponent }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+  static var hasUnsaved: Bool { FileManager.default.fileExists(atPath: unsaved.path) }
+  /** a name a file can have; nil: not one we can use */
+  static func clean(_ s: String) -> String? { let t = String(s.map { "/:\n\r\t".contains($0) ? "-" : $0 }).trimmingCharacters(in: .whitespaces), n = String(t.prefix(60)).trimmingCharacters(in: .whitespaces); return n.isEmpty || n.hasPrefix(".") || [DEF, UNS].contains { $0.caseInsensitiveCompare(n) == .orderedSame } ? nil : n }
+  static func has(_ n: String) -> Bool { names().contains { $0.caseInsensitiveCompare(n) == .orderedSame } }
+  /** the built-in room: the app's, or the app Settings lives in */
+  static let standard: RoomFile? = (Bundle.main.url(forResource: "Room", withExtension: "vibesurround") ?? Optional(Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Room.vibesurround"))).flatMap(RoomFile.read)
+  static func open(_ n: String?) -> RoomFile? { guard let n else { var f = RoomFile.read(unsaved); f?.name = nil; return f }; if n.isEmpty { return standard }; var f = RoomFile.read(url(n)); f?.name = n; return f }
+  /** which room is on: rooms from before names are Default if they are the same sound */
+  static func current() -> String? { guard let f = RoomFile.read(now) else { return "" }; if let n = f.name { return n.isEmpty || has(n) ? n : nil }; if f.base == nil, let s = standard, s.sur.fir == f.sur.fir, s.st.fir == f.st.fir { return "" }; return nil } }
 /** ★★★ 12-29 1.28 ONE LISTENER ONLY (Stuart, AirPods off and on again: "broken up and slow … opened the settings it cleaned up, closed … went to shit again"): headphones that vanish can keep our
  *  old callback, and when they come back it pulls beside the new one, each taking half the sound (17 gaps a second; made again on the bench with two). Each callback holds its own gate, shut as it is let go. */
 /* ★★★ 12-29 1.37 NOTHING IS RECORDED (Stuart: "the mic icon itself is annoying ... plus it also hides if an app is genuinely sneakily trying to use the mic"): card 2.0 has no input. It writes
