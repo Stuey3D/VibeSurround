@@ -72,7 +72,7 @@ final class Live: ObservableObject { static let shared = Live()
   private func swap(_ o: AudioObjectID) { link.stop(); if let p = pOut { _ = Procs.end(out, p, gOut) }; pOut = nil; let r = CA.rate(o); CA.set(o, kAudioDevicePropertyBufferFrameSize, UInt32(LB))
     guard r > 0, openOut(o, core, r) == noErr, AudioDeviceStart(o, pOut) == noErr else { stop(); note = "Could not open \(CA.name(o))"; return }
     out = o; outRate = r; outName = CA.name(o); UserDefaults.standard.set(CA.uid(o), forKey: "live.out"); link.start(card, o, core); if CA.defOut != card { CA.defOut = card } }
-  func install() { note = "Installing the sound card: enter your Mac password"; CA.installCard { ok in DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? false; self.note = ok && self.canTell ? "Sound card ready. Press Start" : "The sound card was not installed" } } }
+  func install() { note = "Installing the sound card: enter your Mac password"; CA.installCard { ok in DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? false; self.note = !ok ? "The sound card was not installed" : self.canTell ? "Sound card ready. Press Start" : "Restart your Mac to finish installing the sound card" } } }
   private func go(_ e: Engine, _ settings: @escaping () -> String, _ c: AudioObjectID) {
     guard !on else { return }; callTm?.invalidate(); callTm = nil; onCall = false
     DistributedNotificationCenter.default().postNotificationName(VS_YIELD, object: nil, userInfo: nil, deliverImmediately: true); Thread.sleep(forTimeInterval: 0.3)   // VibeSurround lets go of the card while Steer has it

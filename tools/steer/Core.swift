@@ -55,7 +55,8 @@ enum CA {
       if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(1), sc) }; if m != 0 || can { defOut = s; Thread.sleep(forTimeInterval: 0.15) }; defOut = o; Thread.sleep(forTimeInterval: 0.1); if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(0), sc) } } else { defOut = o } }
   static func alive(_ o: AudioObjectID) -> Bool { o != 0 && all().contains(o) && (get(o, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0) != 0 }
   /** ★ 12-27 ONE BUTTON, ONE PASSWORD (Stuart: "well this is a usability nightmare"): no installer window, nothing for Gatekeeper to refuse */
-  static func installCard(_ done: @escaping (Bool) -> Void) { guard let u = Bundle.main.url(forResource: "Install VibeSurround sound card", withExtension: "pkg") else { done(false); return }
+  static func installCard(_ done: @escaping (Bool) -> Void) { let b = Bundle.main.bundleURL, f = "Install VibeSurround sound card.pkg"   // Settings lives in the app's Resources and uses the app's own: its second copy went stale in 1.37
+    guard let u = [b.appendingPathComponent("Contents/Resources/" + f), b.deletingLastPathComponent().appendingPathComponent(f)].first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { done(false); return }
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); let q = u.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     p.arguments = ["-e", "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"\(q)\" & \" -target /\" with prompt \"VibeSurround wants to install its sound card.\" with administrator privileges"]
     p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.terminationHandler = { x in DispatchQueue.main.async { done(x.terminationStatus == 0) } }
