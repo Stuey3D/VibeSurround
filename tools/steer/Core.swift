@@ -104,7 +104,7 @@ final class LiveTail { static let XN = 4096
         pos = (pos + 1) & 8191; let gg = g + (to - g) * Float(i) / Float(LB); out[i] = l * gg; out[LB + i] = rr * gg } } }
     g = to; return true } }
 /** the room as one filter per channel and ear, in 8 partitions of 512 */
-final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = [Float](repeating: 1, count: LCH)   // lv: each speaker's level, for the meters
+final class LiveSpectra { static var keep: [[Float]]?; var mid: Float = 0;   /* how loud the centre plays what L and R share (Solid.front); 0 = it stays in them */ var tail: TailSet?, lv = [Float](repeating: 1, count: LCH)   // lv: each speaker's level, for the meters
   static var P: Int { LNF / LB }; static var N: Int { 2 * LB }; private(set) var cut = 0; static let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!
   let n: Int   // 12 channels, or 18 with the speakers between (Solid.swift)
   let r = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF), i = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF)
@@ -138,6 +138,10 @@ final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = 
     var g = (0...h).map { k -> Float in let F = Float(k) * hz, w = min(1, max(0, (F - 140) / 100)) * min(1, max(0, (15000 - F) / 3000)); return max(-1.15, min(0.7, mid - e[k])) * w }
     g += (1..<h).reversed().map { g[$0] }; var c = ft(I, g, zero).0.map { $0 / Float(n) }; for i in 1..<h { c[i] *= 2 }; for i in h + 1..<n { c[i] = 0 }
     let (lr, li) = ft(S, c, zero); var o = f; for q in 4...5 { let (a, b) = ft(S, f[q], zero); var u = zero, v = zero; for k in 0..<n { let m = exp(lr[k]), cs = m * cos(li[k]), sn = m * sin(li[k]); u[k] = a[k] * cs - b[k] * sn; v[k] = a[k] * sn + b[k] * cs }; o[q] = ft(I, u, v).0.map { $0 / Float(n) } }; return o }
+  /** what L and R make of a sound in both, against the centre: 300–1250 Hz, both ears */
+  static func midLevel(_ f: [[Float]]) -> Float { guard f.count > 5 else { return 0 }; let n = LNF, S = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .FORWARD)!; defer { vDSP_DFT_DestroySetup(S) }; let zero = [Float](repeating: 0, count: n)
+    func e(_ x: [Float]) -> Float { var a = zero, b = zero; vDSP_DFT_Execute(S, x, zero, &a, &b); return (n * 300 / 48000...n * 1250 / 48000).reduce(Float(0)) { $0 + a[$1] * a[$1] + b[$1] * b[$1] } }
+    return min(4, sqrtf((0..<2).reduce(Float(0)) { $0 + e(zip(f[$1], f[2 + $1]).map(+)) } / ((0..<2).reduce(Float(0)) { $0 + e(f[4 + $1]) } + 1e-20))) }
   static func bell(_ x: [Float], _ f: Double, _ db: Double, _ q: Double) -> [Float] {
     let A = pow(10, db / 40), w = 2 * Double.pi * f / 48000, al = sin(w) / 2 / q, c = -2 * cos(w), a0 = 1 + al / A, b0 = (1 + al * A) / a0, b2 = (1 - al * A) / a0, c1 = c / a0, a2 = (1 - al / A) / a0
     var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0; return x.map { let v = Double($0), o = b0 * v + c1 * x1 + b2 * x2 - c1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; return Float(o) } }
@@ -243,7 +247,7 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
   func path(_ m: Int) -> Double { GAME ? [Double(488 - (cur?.cut ?? 300)), Double(2552 - (cur?.cut ?? 300)), 128][m] : [872.0, 2936.0, 512.0][m] }
   var canSolid: Bool { (next?.n ?? TCH) == TCH }   // an older room file has no speakers between
   private func solidBlock(_ s: LiveSpectra?) { let want: Float = solid && mode == 0 && s?.n == TCH ? 1 : 0; if want == 0 && solW == 0 { solRun = 0; return }
-    if solRun == 0 { sol.reset() }; solRun += 1; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
+    if solRun == 0 { sol.reset() }; solRun += 1; sol.mid = s?.mid ?? 0; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
     for c in 0..<TCH { let h = hist + c * Self.N + LB, q = o + c * LB; for k in 0..<LB { let g = f + (to - f) * Float(k) / Float(LB); h[k] = (c < LCH ? h[k] * (1 - g) : 0) + q[k] * g } }
     if to == 0 && want == 0 { solFlush = Self.P + 1 } }
   private var solFlush = 0
@@ -350,7 +354,7 @@ struct RoomFile: Codable {
       let f = fir.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, sh = { (x: [Float]) in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : up ? LiveSpectra.clearUp(x) : x, 100, bass, high: false), 2400, highs, high: true) }
       var a = (0..<f.count / LNF).map { sh(Array(f[$0 * LNF..<($0 + 1) * LNF])) }; a = LiveSpectra.away(LiveSpectra.phantoms(a, sh), away)
       if voice || vroom < 1 { a = LiveSpectra.voice(a, voice ? (4...5).map { let x = Array(f[$0 * LNF..<($0 + 1) * LNF]); return cl ? LiveSpectra.clear(x) : LiveSpectra.clearUp(x) } : [a[4], a[5]], room: vroom, even: voice) }   // last: the spots between are made from the untouched centre
-      let s = LiveSpectra(a); s.lv = lv
+      let s = LiveSpectra(a); s.lv = lv; if voice && cl && ProcessInfo.processInfo.environment["VS_NOMID"] == nil { s.mid = LiveSpectra.midLevel(a) }
       if var t = tail { if t.g != 0 && (cl || bass != 0 || highs != 0) { t.ex = sh(t.ex + [Float](repeating: 0, count: max(0, min(512, LiveTail.XN - t.ex.count)))) }; s.tail = t }; return s } }
   var v = 1, made: Date, about: String, sur: Side, st: Side, up: [UpFeed], foldC: Bool
   var steady: Bool, strict: Float, spread: Float, spreadH: Float, doubled: Bool

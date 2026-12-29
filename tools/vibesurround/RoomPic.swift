@@ -40,8 +40,11 @@ final class RoomSense { static let VB = 20, VN = 2048
 
 final class RoomPic: NSView { let sense: RoomSense; var both = true { didSet { needsLayout = true } }
   private let base = CALayer(), over = CALayer(), glow = [CAGradientLayer(), CAGradientLayer()]; private var sq = [[CALayer]](), halo = [[CALayer]](), dot = [[CALayer]](); private let words = CATextLayer()
-  private var C = [CGPoint](), S: CGFloat = 1, rad: CGFloat = 1, n = 0; var note = "" { didSet { if note != oldValue { n = 0; say() } } }
+  private(set) var subHeat: CGFloat = 0; private var C = [CGPoint](), S: CGFloat = 1, rad: CGFloat = 1, n = 0; var note = "" { didSet { if note != oldValue { n = 0; say() } } }
   static func col(_ b: Int) -> CGColor { NSColor(calibratedHue: 0.02 + 0.6 * CGFloat(b) / 19, saturation: 0.85, brightness: 1, alpha: 1).cgColor }
+  /** the subwoofer's ring, by its OWN level (Stuart 12-29: red with nothing playing, yellow when the singer came in). Against the loudest thing it was
+   *  red whenever the speakers went quiet, and all through loud music. 40 = rain, faint rumble: dark; 55 a quiet film: green; 70 up, loud beats: red */
+  static func heat(_ d: Float) -> CGFloat { CGFloat(min(1, max(0, (d - 40) / 38))) }
   static let gold = NSColor(calibratedRed: 0.95, green: 0.75, blue: 0.3, alpha: 1).cgColor
   init(_ s: RoomSense) { sense = s; super.init(frame: .zero); wantsLayer = true; let l = layer!
     l.addSublayer(base); for g in glow { g.type = .radial; g.startPoint = CGPoint(x: 0.5, y: 0.5); g.endPoint = CGPoint(x: 1, y: 1); g.isHidden = true; l.addSublayer(g) }; l.addSublayer(over)
@@ -73,7 +76,7 @@ final class RoomPic: NSView { let sense: RoomSense; var both = true { didSet { n
     for v in 0..<2 { for (i, q) in sense.place.s.enumerated() { let c = at(v, q.x, q.y, q.z); put(sq[v][i], c, 5, round: false); sq[v][i].isHidden = v == 1 && !both; halo[v][i].isHidden = v == 1 && !both } }
     words.frame = CGRect(x: 8, y: 5, width: W - 16, height: 16); words.fontSize = 11; words.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular); words.contentsScale = px; CATransaction.commit(); show(true) }
   private func say() { CATransaction.begin(); CATransaction.setDisableActions(true); let t = note.isEmpty ? (both ? sense.words : "") : note; if words.string as? String != t { words.string = t }; CATransaction.commit() }
-  func show(_ all: Bool = false) { guard !C.isEmpty else { return }; CATransaction.begin(); CATransaction.setDisableActions(true); let top = sense.top, F = { (d: Float) in CGFloat(min(1, max(0, (d - (top - 30)) / 30))) }, sf = F(sense.sub)
+  func show(_ all: Bool = false) { guard !C.isEmpty else { return }; CATransaction.begin(); CATransaction.setDisableActions(true); let top = sense.top, F = { (d: Float) in CGFloat(min(1, max(0, (d - (top - 30)) / 30))) }, sf = Self.heat(sense.sub); subHeat = sf
     for v in 0..<(both ? 2 : 1) { let g = glow[v]; g.isHidden = sf <= 0.02
       if sf > 0.02 { let t = sf < 0.5 ? NSColor(calibratedRed: 0.2 + 1.4 * sf, green: 0.85, blue: 0.25, alpha: 1) : sf < 0.8 ? NSColor(calibratedRed: 0.95, green: 0.85 - 1.2 * (sf - 0.5), blue: 0.15, alpha: 1) : NSColor(calibratedRed: 1, green: 0.49 - 1.6 * (sf - 0.8), blue: 0.12, alpha: 1)
         put(g, C[v], rad * (0.16 + 0.22 * sf)); g.colors = [t.withAlphaComponent(0.35 + 0.4 * sf).cgColor, t.withAlphaComponent(0).cgColor]; g.endPoint = CGPoint(x: 1, y: 1) }

@@ -9,26 +9,38 @@ let XCH = 6, TCH = LCH + XCH   // the speakers between: L–Ls, R–Rs, Ls–Lb,
 let SOLID_PAIRS: [(a: Int, b: Int, m: Int)] = [(0, 4, 12), (1, 5, 13), (4, 6, 14), (5, 7, 15), (8, 10, 16), (9, 11, 17)]
 final class Solid { static var N: Int { GAME ? 512 : 1024 }; static var H: Int { N / 4 }; static var B: Int { N / 2 }; static var late: Int { N - H }   // game mode: half the window, half the wait
   private let keep: Float = GAME ? 0.927362 : 0.86, slew: Float = GAME ? 0.116824 : 0.22, lg: vDSP_Length = GAME ? 9 : 10, wide = GAME ? 12 : 24, near = GAME ? 4 : 8   // the same times and widths at half the hop
-  private let inp = buf(LCH * N), acc = buf(TCH * N), re = buf(TCH * B), im = buf(TCH * B), t = buf(N), win = buf(N), dl = buf(2 * (N + LB)), pw = buf(28 * B), out = buf(TCH * LB), ps = buf(B + 1)
+  private let inp = buf(LCH * N), acc = buf(TCH * N), re = buf(TCH * B), im = buf(TCH * B), t = buf(N), win = buf(N), dl = buf(2 * (N + LB)), pw = buf(31 * B), out = buf(TCH * LB), ps = buf(B + 1)
   private let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!, chs = [0, 1, 4, 5, 6, 7, 8, 9, 10, 11]
   init() { for i in 0..<Self.N { win[i] = sqrtf(0.5 - 0.5 * cosf(2 * .pi * Float(i) / Float(Self.N))) } }
   deinit { for p in [inp, acc, re, im, t, win, dl, pw, out, ps, tp, dr] { p.deallocate() }; vDSP_destroy_fftsetup(fs) }
-  func reset() { memset(inp, 0, LCH * Self.N * 4); memset(acc, 0, TCH * Self.N * 4); memset(dl, 0, 2 * (Self.N + LB) * 4); memset(pw, 0, 28 * Self.B * 4) }
+  func reset() { memset(inp, 0, LCH * Self.N * 4); memset(acc, 0, TCH * Self.N * 4); memset(dl, 0, 2 * (Self.N + LB) * 4); memset(pw, 0, 31 * Self.B * 4); memset(re + 2 * Self.B, 0, Self.B * 4); memset(im + 2 * Self.B, 0, Self.B * 4) }
   /** 512 samples of the twelve channels (h, stride n) → `o`: eighteen channels, `late` samples later */
   func block(_ h: UnsafePointer<Float>, _ n: Int) -> UnsafePointer<Float> { let N = Self.N, H = Self.H
     for (q, c) in [2, 3].enumerated() { let d = dl + q * (N + LB); memmove(d, d + LB, N * 4); memcpy(d + N, h + c * n, LB * 4); memcpy(out + c * LB, d + N - Self.late, LB * 4) }   // the centre and the sub: only as late as the rest
     for s in 0..<LB / H { for c in chs { let x = inp + c * N; memmove(x, x + H, (N - H) * 4); memcpy(x + N - H, h + c * n + s * H, H * 4) }; frame()
-      for c in 0..<TCH where c != 2 && c != 3 { let a = acc + c * N; memcpy(out + c * LB + s * H, a, H * 4); memmove(a, a + H, (N - H) * 4); memset(a + N - H, 0, H * 4) } }
+      for c in 0..<TCH where c != 2 && c != 3 { let a = acc + c * N; memcpy(out + c * LB + s * H, a, H * 4); memmove(a, a + H, (N - H) * 4); memset(a + N - H, 0, H * 4) }
+      if mid > 0 { let a = acc + 2 * N, o = out + 2 * LB + s * H; vDSP_vadd(o, 1, a, 1, o, 1, vDSP_Length(H)); memmove(a, a + H, (N - H) * 4); memset(a + N - H, 0, H * 4) } }
     return UnsafePointer(out) }
+  /** ★★ 12-29 A VOICE WITHOUT THE CENTRE (Stuart, Fergie's Glamorous: "a bit thin in her vocal line compared to the Airpods direct … she isnt using the centre channel either"): what a mix plays alike in
+   *  left and right came out +5…10 dB from 2 to 6 kHz, two far speakers crossing at two ears, and only the centre SPEAKER was evened. What L and R share above ~900 Hz is played by the centre, as loud as the
+   *  two made it at 300–1250 Hz (`mid`, from the room's own filters); its body and the midbass fill stay in L and R. What is in one side only, or differs, is not touched. 0 = off (Natural voices off). */
+  var mid: Float = 0
+  private let midW: [Float] = (0..<512).map { min(1, max(0, (Float($0) * (GAME ? 93.75 : 46.875) - 700) / 400)) }
+  private func front(_ q: UnsafeMutablePointer<Float>) { let B = Self.B, lr = re, li = im, rr = re + B, ri = im + B, cr = re + 2 * B, ci = im + 2 * B, r = keep, u = 1 - r
+    for k in 0..<B { q[k] = r * q[k] + u * (lr[k] * lr[k] + li[k] * li[k]); q[B + k] = r * q[B + k] + u * (rr[k] * rr[k] + ri[k] * ri[k]); q[2 * B + k] = r * q[2 * B + k] + u * (lr[k] * rr[k] + li[k] * ri[k]) }
+    memcpy(tp, q, 3 * B * 4); for i in 0..<3 { smooth(tp + i * B) }
+    for k in 0..<B { let g = midW[k] * soft((2 * tp[2 * B + k] / (tp[k] + tp[B + k] + 1e-20) - 0.6) / 0.3), R = 0.5 * g * (lr[k] + rr[k]), I = 0.5 * g * (li[k] + ri[k])   // alike AND as loud: 1 only for a sound in the middle
+      lr[k] -= R; li[k] -= I; rr[k] -= R; ri[k] -= I; cr[k] = mid * R; ci[k] = mid * I } }
   private func smooth(_ x: UnsafeMutablePointer<Float>) { let B = Self.B; ps[0] = 0; for k in 0..<B { ps[k + 1] = ps[k] + x[k] }   // over about a third of an ear's band
     for k in 0..<B { let w = 1 + k / wide, lo = max(0, k - w), hi = min(B - 1, k + w); x[k] = (ps[hi + 1] - ps[lo]) / Float(hi + 1 - lo) } }
   private let tp = buf(5 * 512)
   private func frame() { let N = Self.N, B = Self.B, n = vDSP_Length(B)
     for c in chs { vDSP_vmul(inp + c * N, 1, win, 1, t, 1, vDSP_Length(N)); var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B)
       t.withMemoryRebound(to: DSPComplex.self, capacity: B) { vDSP_ctoz($0, 2, &z, 1, n) }; vDSP_fft_zrip(fs, &z, 1, lg, FFTDirection(kFFTDirection_Forward)) }
+    if mid > 0 { front(pw + 28 * B) }
     wall(0, 4, 6, 12, 14, pw); wall(1, 5, 7, 13, 15, pw + 11 * B); tops(8, 10, 16, pw + 22 * B); tops(9, 11, 17, pw + 25 * B)
     var sc: Float = 1 / Float(2 * N) / 2   // zrip there and back = 2N; sine² at a quarter hop sums to 2
-    for c in 0..<TCH where c != 2 && c != 3 { var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B); vDSP_fft_zrip(fs, &z, 1, lg, FFTDirection(kFFTDirection_Inverse))
+    for c in 0..<TCH where c != 3 && (c != 2 || mid > 0) { var z = DSPSplitComplex(realp: re + c * B, imagp: im + c * B); vDSP_fft_zrip(fs, &z, 1, lg, FFTDirection(kFFTDirection_Inverse))
       t.withMemoryRebound(to: DSPComplex.self, capacity: B) { vDSP_ztoc(&z, 1, $0, 2, n) }; vDSP_vmul(t, 1, win, 1, t, 1, vDSP_Length(N)); vDSP_vsma(t, 1, &sc, acc + c * N, 1, acc + c * N, 1, vDSP_Length(N)) } }
   @inline(__always) private func soft(_ x: Float) -> Float { let v = min(1, max(0, x)); return v * v * (3 - 2 * v) }
   /** ★★★ 12-27 A WHOLE SIDE WALL AT ONCE — "Touch", recorded at the card: the trumpeter is in R, Rs AND Rb together (Rs +23 dB, Rb +13, R +5 as he plays; Rs–Rb 0.97 alike),
