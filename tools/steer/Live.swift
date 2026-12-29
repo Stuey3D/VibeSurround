@@ -17,6 +17,7 @@ final class Live: ObservableObject { static let shared = Live()
   @Published var outName = ""
   @Published var volDB: Double = { let d = UserDefaults.standard; if !d.bool(forKey: "live.nolim") { d.set(true, forKey: "live.nolim"); if d.object(forKey: "live.vol2") != nil { d.set(max(-20, (d.object(forKey: "live.vol2") as? Double ?? 0) - 6), forKey: "live.vol2") } }; return trimmed(d.object(forKey: "live.vol2") as? Double ?? TRIM0, TRIM0) }() { didSet { lev(); UserDefaults.standard.set(volDB, forKey: "live.vol2") } }
   @Published var avolDB = UserDefaults.standard.object(forKey: "live.avol") as? Double ?? 0 { didSet { UserDefaults.standard.set(avolDB, forKey: "live.avol"); lev() } }   // films and Atmos; volDB = stereo
+  @Published var dlg = UserDefaults.standard.object(forKey: "live.dlg") as? Double ?? LiveSpectra.DLG { didSet { UserDefaults.standard.set(dlg, forKey: "live.dlg"); key = "" } }   // the centre speaker in films and Atmos
   func lev() { core.level(volDB, surround: avolDB) }
   @Published var solid = UserDefaults.standard.bool(forKey: "live.solid") { didSet { core.solid = solid; UserDefaults.standard.set(solid, forKey: "live.solid") } }
   @Published var shighsDB = UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 3 { didSet { UserDefaults.standard.set(shighsDB, forKey: "live.shighs"); key = "" } }
@@ -37,8 +38,8 @@ final class Live: ObservableObject { static let shared = Live()
   private let link = VolumeLink()
   private var want: () -> String = { "" }, key = "", upKey = "", ypao: [[Float]] = []
   private let q = DispatchQueue(label: "live.bake", qos: .userInitiated)
-  func sliders() -> Sliders { Sliders(vol: volDB, avol: avolDB, bass: big ? bassDB : 0, highs: big ? highsDB : 0, sbass: sbassDB, shighs: shighsDB, away: away, vroom: vroom, avroom: avroom, stereoUp: stereoUp, solid: solid, voices: voices, avoices: avoices) }
-  func take(_ s: Sliders) { volDB = s.vol; avolDB = s.avol; bassDB = s.bass; highsDB = s.highs; sbassDB = s.sbass; shighsDB = s.shighs; away = s.away; vroom = s.vroom; avroom = s.avroom; stereoUp = s.stereoUp; solid = s.solid; voices = s.voices; avoices = s.avoices }
+  func sliders() -> Sliders { Sliders(vol: volDB, avol: avolDB, bass: big ? bassDB : 0, highs: big ? highsDB : 0, sbass: sbassDB, shighs: shighsDB, away: away, vroom: vroom, avroom: avroom, dlg: dlg, stereoUp: stereoUp, solid: solid, voices: voices, avoices: avoices) }
+  func take(_ s: Sliders) { volDB = s.vol; avolDB = s.avol; bassDB = s.bass; highsDB = s.highs; sbassDB = s.sbass; shighsDB = s.shighs; away = s.away; vroom = s.vroom; avroom = s.avroom; dlg = s.dlg; stereoUp = s.stereoUp; solid = s.solid; voices = s.voices; avoices = s.avoices }
   @Published var game = UserDefaults.standard.bool(forKey: "live.game")
   func askGame(_ v: Bool) { game = v; if menuApp { DistributedNotificationCenter.default().postNotificationName(VS_SETGAME, object: v ? "1" : "0", userInfo: nil, deliverImmediately: true) } else { UserDefaults.standard.set(v, forKey: "live.game"); if on { again() } } }
   private var sent: Sliders?
@@ -170,7 +171,7 @@ extension Engine {
       return .init(fir: Array(k.joined()).withUnsafeBufferPointer { Data(buffer: $0) }, tail: s.tail, lv: s.lv) }
     guard let a = side(false), let b = side(true) else { return nil }
     return RoomFile(made: Date(), about: about, sur: a, st: b, up: upFeeds(heightDecor), foldC: liveCentreOff ?? was, steady: VibeUpmix51.steadyHeights, strict: VibeUpmix51.heightStrict,
-                    spread: VibeUpmix51.spreadMax, spreadH: VibeUpmix51.spreadMaxH, doubled: VibeUpmix51.doubled, vol: L.volDB, stereoUp: L.stereoUp, big: L.big, bass: L.bassDB, highs: L.highsDB, sbass: L.sbassDB, solid: L.solid, away: L.away, room: LiveSpectra.room, shighs: L.shighsDB, voices: L.voices, vroom: L.vroom, avoices: L.avoices, avroom: L.avroom, avol: L.avolDB) }
+                    spread: VibeUpmix51.spreadMax, spreadH: VibeUpmix51.spreadMaxH, doubled: VibeUpmix51.doubled, vol: L.volDB, stereoUp: L.stereoUp, big: L.big, bass: L.bassDB, highs: L.highsDB, sbass: L.sbassDB, solid: L.solid, away: L.away, room: LiveSpectra.room, shighs: L.shighsDB, voices: L.voices, vroom: L.vroom, avoices: L.avoices, avroom: L.avroom, avol: L.avolDB, dlg: L.dlg) }
   func liveSpectra(stereo: Bool = false, flat: Bool = false) -> LiveSpectra? { guard NS == 11, !toneOn, !eqOn else { return nil }
     let fold = stereo ? liveCentreOff ?? centreOff : centreOff
     liveBake = nil; swapLocked { let c = self.centreOff; self.centreOff = fold; self.bake2(to: "", NF: 2048); self.centreOff = c }; guard let b = liveBake else { return nil }
@@ -179,8 +180,8 @@ extension Engine {
     var all = make(b); if !stereo, let m = betweenBake() { let q = make(m); for c in [0, 1, 4, 5, 8, 9] { all += [q[c * 2], q[c * 2 + 1]] } }
     LiveSpectra.room = [P.W, P.D, P.H, P.seatBack, P.seatLeft, P.earY]; if LiveSpectra.keep != nil { LiveSpectra.keep = all }; if stereo && !flat { all = all.map { LiveSpectra.clearUp($0) }; if UserDefaults.standard.object(forKey: "live.voices") as? Bool ?? true { let q = LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: managed, xover: xoverHz, lfe: lfeOn); all = LiveSpectra.voice(all, [LiveSpectra.clearUp(q[4]), LiveSpectra.clearUp(q[5])], room: (UserDefaults.standard.object(forKey: "live.vroom") as? Double ?? 0) / 100) } }; all = LiveSpectra.away(flat ? (all, []) : LiveSpectra.phantoms(all) { x in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : x, 100, bass, high: false), 2400, highs, high: true) }, flat ? 0 : UserDefaults.standard.double(forKey: "live.away"))
     if !stereo && !flat { let ev = (UserDefaults.standard.object(forKey: "live.avoices") as? Bool ?? true), vr = (UserDefaults.standard.object(forKey: "live.avroom") as? Double ?? 0) / 100
-      if ev || vr < 1 { var pl = [all[4], all[5]]; if ev { let q = LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: managed, xover: xoverHz, lfe: lfeOn, clear: cl); pl = [q[4], q[5]] }; all = LiveSpectra.voice(all, pl, room: vr, even: ev) } }
-    let s = LiveSpectra(all); if !stereo && !flat && (UserDefaults.standard.object(forKey: "live.avoices") as? Bool ?? true) { s.mid = LiveSpectra.midLevel(all) }
+      if ev || vr < 1 { var pl = [all[4], all[5]]; if ev { let q = LiveSpectra.paths(fir: b.fir, nf: 2048, subW: b.subW, subDelay: b.subDelay, ex: b.ex, managed: managed, xover: xoverHz, lfe: lfeOn, clear: cl); pl = [q[4], q[5]] }; all = LiveSpectra.voice(all, pl, room: vr, even: ev); if ev { all = LiveSpectra.forward(all) } }; all = LiveSpectra.dialogue(all, UserDefaults.standard.object(forKey: "live.dlg") as? Double ?? LiveSpectra.DLG); if cl { all = LiveSpectra.inStep(all) } }
+    let s = LiveSpectra(all)
     let g = P.tailOn && P.roomOn ? tailScale * powf(10, P.tailDB / 20) * P.gOurs : 0, sp = { (c: Int) in P.gain[c < 3 ? c : c - 1] }
     s.lv = (0..<LCH).map { $0 == 3 ? P.subGain : sp($0) }
     var ex = Array(b.ex.prefix(LiveTail.XN)); ex = LiveSpectra.shelf(LiveSpectra.shelf(ex + [Float](repeating: 0, count: max(0, min(512, LiveTail.XN - ex.count))), 100, bass, high: false), 2400, highs, high: true)

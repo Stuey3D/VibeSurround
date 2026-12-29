@@ -104,7 +104,7 @@ final class LiveTail { static let XN = 4096
         pos = (pos + 1) & 8191; let gg = g + (to - g) * Float(i) / Float(LB); out[i] = l * gg; out[LB + i] = rr * gg } } }
     g = to; return true } }
 /** the room as one filter per channel and ear, in 8 partitions of 512 */
-final class LiveSpectra { static var keep: [[Float]]?; var mid: Float = 0;   /* how loud the centre plays what L and R share (Solid.front); 0 = it stays in them */ var tail: TailSet?, lv = [Float](repeating: 1, count: LCH)   // lv: each speaker's level, for the meters
+final class LiveSpectra { static var keep: [[Float]]?; var tail: TailSet?, lv = [Float](repeating: 1, count: LCH)   // lv: each speaker's level, for the meters
   static var P: Int { LNF / LB }; static var N: Int { 2 * LB }; private(set) var cut = 0; static let fs = vDSP_create_fftsetup(10, FFTRadix(kFFTRadix2))!
   let n: Int   // 12 channels, or 18 with the speakers between (Solid.swift)
   let r = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF), i = UnsafeMutablePointer<Float>.allocate(capacity: TCH * 2 * LNF)
@@ -138,10 +138,28 @@ final class LiveSpectra { static var keep: [[Float]]?; var mid: Float = 0;   /* 
     var g = (0...h).map { k -> Float in let F = Float(k) * hz, w = min(1, max(0, (F - 140) / 100)) * min(1, max(0, (15000 - F) / 3000)); return max(-1.15, min(0.7, mid - e[k])) * w }
     g += (1..<h).reversed().map { g[$0] }; var c = ft(I, g, zero).0.map { $0 / Float(n) }; for i in 1..<h { c[i] *= 2 }; for i in h + 1..<n { c[i] = 0 }
     let (lr, li) = ft(S, c, zero); var o = f; for q in 4...5 { let (a, b) = ft(S, f[q], zero); var u = zero, v = zero; for k in 0..<n { let m = exp(lr[k]), cs = m * cos(li[k]), sn = m * sin(li[k]); u[k] = a[k] * cs - b[k] * sn; v[k] = a[k] * sn + b[k] * cs }; o[q] = ft(I, u, v).0.map { $0 / Float(n) } }; return o }
-  /** what L and R make of a sound in both, against the centre: 300–1250 Hz, both ears */
-  static func midLevel(_ f: [[Float]]) -> Float { guard f.count > 5 else { return 0 }; let n = LNF, S = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(n), .FORWARD)!; defer { vDSP_DFT_DestroySetup(S) }; let zero = [Float](repeating: 0, count: n)
-    func e(_ x: [Float]) -> Float { var a = zero, b = zero; vDSP_DFT_Execute(S, x, zero, &a, &b); return (n * 300 / 48000...n * 1250 / 48000).reduce(Float(0)) { $0 + a[$1] * a[$1] + b[$1] * b[$1] } }
-    return min(4, sqrtf((0..<2).reduce(Float(0)) { $0 + e(zip(f[$1], f[2 + $1]).map(+)) } / ((0..<2).reduce(Float(0)) { $0 + e(f[4 + $1]) } + 1e-20))) }
+  /** ★★ 12-29 2.0.7 THE CENTRE AS FORWARD AS THE REST (Stuart, Wu-Tang in Atmos, ODB walking across the front: "there is a dip as he walks through the centre"): evened by Natural voices, the centre speaker stood
+   *  5.5 dB under left and right at 2.5–5 kHz and 2 dB under them in all; in Apple's own mixer 0.9 and 0.3. Real surround only, after `voice`: still even, no room on it ("infinitely better" on films). */
+  static func forward(_ f: [[Float]]) -> [[Float]] { guard f.count > 5, ProcessInfo.processInfo.environment["VS_NOMID"] == nil else { return f }; var o = f; for q in 4...5 { o[q] = bell(bell(f[q], 185, 1.5, 1.2), 3400, 2.8, 0.8).map { $0 * 1.19 } }   // ✗ 2.0.9 had 4 dB here for a fuller centre: the midbass fill does that ("Fullness on wide sounds only" off), and both together were 5…7 dB
+    /* ★★ 12-29 THE BODY OF A VOICE WITHOUT THE CENTRE (Glamorous in Atmos: "a bit thin in her vocal line … she isnt using the centre channel either"): a sound alike in left and right stood 2–4 dB under Apple's mixer
+     *  at 350–900 Hz, its top was right. So the sum of the two gets that back, fixed, in the filters: what differs between them, which is where each sound stands, is as it was. ✗ 2.0.5 played it from the centre: "very
+     *  recessed", and it folded Glamorous's TWO voices, one just left and one just right, into one. ✗ 2.0.6–7 lifted it only while the two were alike: on dialogue it moved 3 dB in 50 ms ("Emma Stones voice … I heard it
+     *  pumping, plus there is a gravelly tone to it"). NOTHING HERE MAY FOLLOW THE SOUND. */
+    for e in 0..<2 { let m = zip(f[e], f[2 + e]).map { 0.5 * ($0 + $1) }, y = bell(m, 580, 3.2, 0.75); for i in 0..<m.count { let d = y[i] - m[i]; o[e][i] += d; o[2 + e][i] += d } }
+    return o }
+  /** ★★ 12-29 2.0.10 DIALOGUE LEVEL (Stuart, Amazing Spider-Man 2: "I can hear the ambience of new york a bit much over the line"; the Centre at +2.5 instead of +0.5: "she does seem a bit clearer over the ambience"; "apples makes the
+   *  dialogue very full and loud"): the centre speaker, films and Atmos only, with up to 1.5 dB of body as it goes up. His own like Bass and Treble: no room holds it and the Room Optimiser does not touch it. */
+  static let DLG = 2.0
+  static func dialogue(_ f: [[Float]], _ dB: Double) -> [[Float]] { guard f.count > 5, dB != 0 else { return f }; var o = f; let g = Float(pow(10, dB / 20)); for q in 4...5 { o[q] = bell(f[q], 200, max(0, min(1.5, dB / 2)), 0.7).map { $0 * g } }; return o }
+  /** ★★★ 12-29 2.0.12 THE CENTRE IN STEP WITH THE FRONTS (Stuart, ODB walking left to right: "changes in tone quite a lot … when he goes into the centre it does seem like he thins out"): a front speaker reaches its own ear
+   *  ~0.23 ms before the centre does, so a voice shared by the two cancelled at 2…2.5 kHz (−6…−8 dB; Apple +1…2). The centre's two filters move earlier by the lag at which they match the fronts' near ears best
+   *  (above ~1 kHz, from the room itself, so any layout). The centre moves, not the fronts: those stay in step with the sides and tops. Fixed: nothing follows the sound. */
+  static func inStep(_ f: [[Float]]) -> [[Float]] { guard f.count > 5, ProcessInfo.processInfo.environment["VS_NOMID"] == nil else { return f }
+    let n = min(1024, f[0].count), hp = { (x: [Float]) -> [Float] in var l: Float = 0, m: Float = 0; return x.prefix(n).map { l += 0.18 * ($0 - l); let h = $0 - l; m += 0.45 * (h - m); return m } }   // about 1.5…5 kHz
+    let a = [hp(f[0]), hp(f[3])], c = [hp(f[4]), hp(f[5])]; var best = 0, top: Float = 0
+    for k in 0...20 { var s: Float = 0; for e in 0..<2 { for i in k..<n { s += a[e][i - k] * c[e][i] } }; if s > top { top = s; best = k } }
+    if ProcessInfo.processInfo.environment["VS_STEP"] != nil { let lead = f[4].prefix(best).map { $0 * $0 }.reduce(0, +) / f[4].map { $0 * $0 }.reduce(1e-20, +); FileHandle.standardError.write("centre earlier by \(best) samples, lost \(10 * log10(lead + 1e-20)) dB\n".data(using: .utf8)!) }
+    guard best > 0 else { return f }; var o = f; for q in 4...5 { o[q] = Array(f[q].dropFirst(best)) + [Float](repeating: 0, count: best) }; return o }
   static func bell(_ x: [Float], _ f: Double, _ db: Double, _ q: Double) -> [Float] {
     let A = pow(10, db / 40), w = 2 * Double.pi * f / 48000, al = sin(w) / 2 / q, c = -2 * cos(w), a0 = 1 + al / A, b0 = (1 + al * A) / a0, b2 = (1 - al * A) / a0, c1 = c / a0, a2 = (1 - al / A) / a0
     var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0; return x.map { let v = Double($0), o = b0 * v + c1 * x1 + b2 * x2 - c1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; return Float(o) } }
@@ -247,7 +265,7 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
   func path(_ m: Int) -> Double { GAME ? [Double(488 - (cur?.cut ?? 300)), Double(2552 - (cur?.cut ?? 300)), 128][m] : [872.0, 2936.0, 512.0][m] }
   var canSolid: Bool { (next?.n ?? TCH) == TCH }   // an older room file has no speakers between
   private func solidBlock(_ s: LiveSpectra?) { let want: Float = solid && mode == 0 && s?.n == TCH ? 1 : 0; if want == 0 && solW == 0 { solRun = 0; return }
-    if solRun == 0 { sol.reset() }; solRun += 1; sol.mid = s?.mid ?? 0; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
+    if solRun == 0 { sol.reset() }; solRun += 1; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
     for c in 0..<TCH { let h = hist + c * Self.N + LB, q = o + c * LB; for k in 0..<LB { let g = f + (to - f) * Float(k) / Float(LB); h[k] = (c < LCH ? h[k] * (1 - g) : 0) + q[k] * g } }
     if to == 0 && want == 0 { solFlush = Self.P + 1 } }
   private var solFlush = 0
@@ -350,15 +368,16 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
  *  the bass and highs sliders, which the player adds itself. */
 struct RoomFile: Codable {
   struct Side: Codable { var fir: Data, tail: TailSet?, lv: [Float]
-    func spectra(_ bass: Double, _ highs: Double, clear cl: Bool, away: Double = 0, up: Bool = false, voice: Bool = false, vroom: Double = 1) -> LiveSpectra {
+    func spectra(_ bass: Double, _ highs: Double, clear cl: Bool, away: Double = 0, up: Bool = false, voice: Bool = false, vroom: Double = 1, dlg: Double = 0) -> LiveSpectra {
       let f = fir.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, sh = { (x: [Float]) in LiveSpectra.shelf(LiveSpectra.shelf(cl ? LiveSpectra.clear(x) : up ? LiveSpectra.clearUp(x) : x, 100, bass, high: false), 2400, highs, high: true) }
       var a = (0..<f.count / LNF).map { sh(Array(f[$0 * LNF..<($0 + 1) * LNF])) }; a = LiveSpectra.away(LiveSpectra.phantoms(a, sh), away)
       if voice || vroom < 1 { a = LiveSpectra.voice(a, voice ? (4...5).map { let x = Array(f[$0 * LNF..<($0 + 1) * LNF]); return cl ? LiveSpectra.clear(x) : LiveSpectra.clearUp(x) } : [a[4], a[5]], room: vroom, even: voice) }   // last: the spots between are made from the untouched centre
-      let s = LiveSpectra(a); s.lv = lv; if voice && cl && ProcessInfo.processInfo.environment["VS_NOMID"] == nil { s.mid = LiveSpectra.midLevel(a) }
+      if voice && cl { a = LiveSpectra.forward(a) }; if cl { a = LiveSpectra.inStep(LiveSpectra.dialogue(a, dlg)) }
+      let s = LiveSpectra(a); s.lv = lv
       if var t = tail { if t.g != 0 && (cl || bass != 0 || highs != 0) { t.ex = sh(t.ex + [Float](repeating: 0, count: max(0, min(512, LiveTail.XN - t.ex.count)))) }; s.tail = t }; return s } }
   var v = 1, made: Date, about: String, sur: Side, st: Side, up: [UpFeed], foldC: Bool
   var steady: Bool, strict: Float, spread: Float, spreadH: Float, doubled: Bool
-  var vol: Double, stereoUp: Bool, big: Bool, bass: Double, highs: Double, sbass: Double, solid: Bool?, away: Double?, room: [Float]?, shighs: Double?, voices: Bool?, vroom: Double?, avoices: Bool?, avroom: Double?, avol: Double?
+  var vol: Double, stereoUp: Bool, big: Bool, bass: Double, highs: Double, sbass: Double, solid: Bool?, away: Double?, room: [Float]?, shighs: Double?, voices: Bool?, vroom: Double?, avoices: Bool?, avroom: Double?, avol: Double?, dlg: Double? = nil
   var name: String? = nil, base: String? = nil, head: String? = nil, curves: [[Double]]? = nil, centre: Bool? = nil   // ★ 12-29 his own rooms: "" = Default, nil = not saved (base: the room it began as); the rest is what Settings needs to open it again
   func statics() { if let r = room { LiveSpectra.room = r }; VibeUpmix51.steadyHeights = steady; VibeUpmix51.heightStrict = strict; VibeUpmix51.spreadMax = spread; VibeUpmix51.spreadMaxH = spreadH; VibeUpmix51.doubled = doubled }
   static var url: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/VibeSurround/Room.vibesurround") }
@@ -430,7 +449,7 @@ enum Procs { private static var left = [(AudioObjectID, AudioDeviceIOProcID)]()
   static func again() { left.removeAll { AudioDeviceStop($0.0, $0.1); return AudioDeviceDestroyIOProcID($0.0, $0.1) == noErr || !CA.all().contains($0.0) } } }
 /** ★★ 12-28 1.25 THE SLIDERS IN SETTINGS ARE THE MENU'S (he listened with Settings open: Level +3 and Bass 0 there, +8 and +2.5 waiting in the menu for when it closed). Sent whenever one moves, as
  *  JSON; the room itself still goes with "Send to VibeSurround". */
-struct Sliders: Codable, Equatable { var vol, avol, bass, highs, sbass, shighs, away, vroom, avroom: Double; var stereoUp, solid, voices, avoices: Bool }
+struct Sliders: Codable, Equatable { var vol, avol, bass, highs, sbass, shighs, away, vroom, avroom, dlg: Double; var stereoUp, solid, voices, avoices: Bool }
 let VS_SLIDERS = Notification.Name("net.vibesdr.vibesurround.sliders")
 let VS_ROOM = Notification.Name("net.vibesdr.vibesurround.room"), VS_YIELD = Notification.Name("net.vibesdr.vibesurround.yield"), VS_BACK = Notification.Name("net.vibesdr.vibesurround.back")
 
