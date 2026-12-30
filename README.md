@@ -31,12 +31,12 @@ With VibeSurround they perform very similarly for room feel and sound positionin
 
 To my ears the AirPods edge it for overall clarity, as the SteelSeries have a dip around 4 kHz that is noticeable on some songs. The measurements agree. Both dip there, but the SteelSeries dip starts lower and goes deeper:
 
-| Against RTINGS' target curve | 3 kHz | 4 kHz | 4.5 kHz | 5 kHz | 6 kHz |
-|---|---|---|---|---|---|
-| SteelSeries Arctis Nova 1 | -2 dB | **-11 dB** | **-14 dB** | -10 dB | +2 dB |
-| AirPods Max (1st gen) | -1 dB | -4 dB | -4 dB | **-9 dB** | -4 dB |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/headphones-dark.svg">
+  <img src="docs/headphones-light.svg" alt="Frequency response from 1 to 12 kHz against RTINGS' target curve: the SteelSeries Arctis Nova 1 dip 15 dB at 4.6 kHz, the AirPods Max 11 dB at 5.2 kHz">
+</picture>
 
-*Measured by RTINGS, figures from [AutoEq](https://github.com/jaakkopasanen/AutoEq). The two were measured on different test heads, so compare the shapes, not the exact numbers. I found no open figures for the 2nd gen AirPods Max; [SoundGuys](https://www.soundguys.com/apple-airpods-max-2-vs-airpods-max-should-you-upgrade-155522/) say the same dip around 5 kHz is still there.*
+*Measured by RTINGS, data from [AutoEq](https://github.com/jaakkopasanen/AutoEq). I found no open data for the 2nd gen AirPods Max, so this is the 1st gen; [SoundGuys](https://www.soundguys.com/apple-airpods-max-2-vs-airpods-max-should-you-upgrade-155522/) say the same dip around 5 kHz is still there.*
 
 So for stereo I use +5 dB of Treble on the SteelSeries, against the default +3 dB, which is based on my AirPods. VibeSurround remembers it for each pair. If I wasn't comparing the two side by side you wouldn't notice, and after a few minutes of listening you forget about it.
 
