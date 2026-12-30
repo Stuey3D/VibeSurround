@@ -82,7 +82,7 @@ I fast realised that adding it to VibeSDR itself wasn't going to work: I'd get i
 
 It is also heavily inspired by my love of home cinema, which started all the way back in the late 90s with my first Aiwa stereo with Dolby Pro Logic. I blew that up with a bootleg recording of The Prodigy's Breathe, recorded live with mega heavy bass. I replaced it with a Kenwood home cinema system in the early 00s, hooked my PS2 up to it and played Metal Gear Solid 2 in 5.1 (although cutscenes only, the game was Pro Logic). That opening bridge jump in 5.1 is absolutely epic!
 
-Fast forward to today and I have two full 5.1.2 Dolby Atmos systems that I love to play everything through. I always keep the Dolby Surround upmixer enabled, as it gives everything a real sense of space, and gives music a real live feel as the sound hits you from all angles. That is what I have tried to replicate with VibeSurround, and I believe I have achieved that.
+Fast forward to today and I have two full 5.1.2 Dolby Atmos systems that I love to play everything through, including one that surrounds my bed, where all my games consoles are set up. I always keep the Dolby Surround upmixer enabled, as it gives everything a real sense of space, and gives music a real live feel as the sound hits you from all angles. That is what I have tried to replicate with VibeSurround, and I believe I have achieved that.
 
 ## What is in here
 
