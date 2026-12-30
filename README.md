@@ -76,7 +76,7 @@ Open the menu, choose More, then Uninstall VibeSurround. It takes away the app, 
 
 ## How it came about
 
-VibeSurround started off as an experiment to add Spatial Audio to [VibeSDR](https://github.com/Stuey3D/VibeSDR), my software radio app. On macOS, Apple's Spatialise Stereo option wasn't available to use with VibeSDR, and I rather liked how it improved the sound of the lower quality DAB+ radio stations when I used it on iOS. I attempted to get VibeSDR on the Mac to output in a way that would allow the option to be present, but for some reason it caused random audio breakups, which I was not happy with. So I thought I'd add my own, and it is from those experiments that VibeSurround was born.
+VibeSurround started off as an experiment to add Spatial Audio to [VibeSDR](https://github.com/Stuey3D/VibeSDR), my Software Defined Radio app. On macOS, Apple's Spatialise Stereo option wasn't available to use with VibeSDR, and I rather liked how it improved the sound of the lower quality DAB+ radio stations when I used it on iOS. I attempted to get VibeSDR on the Mac to output in a way that would allow the option to be present, but for some reason it caused random audio breakups, which I was not happy with. So I thought I'd add my own, and it is from those experiments that VibeSurround was born.
 
 I fast realised that adding it to VibeSDR itself wasn't going to work: I'd get it sounding great when tuning on the desktop, but then it would sound poor inside VibeSDR. So in the end I decided to build it as a virtual sound card that intercepts the audio, spatialises it and then outputs it, and this is what VibeSurround is today.
 
