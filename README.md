@@ -1,23 +1,102 @@
 # VibeSurround
 
-A macOS menu bar app that plays the Mac's sound through a virtual 7.1.4 room on headphones: Atmos and 5.1 as they are, stereo upmixed.
+VibeSurround is an alternative Spatial Audio renderer for macOS. It plays your Mac's audio on a virtual 7.1.4 home cinema system in a virtual room, then sends it to your headphones as binaural stereo, which replicates the way your ears actually hear speakers in a given space.
 
 ![YouTube in Safari, upmixed from stereo to 7.1.4 on headphones, with the VibeSurround menu and room view open](docs/youtube.jpg)
 
 *A stereo YouTube video in Safari, upmixed to 7.1.4 on headphones. It works with whatever the Mac plays: YouTube, Apple Music, films in the TV app, and more.*
 
-The menu shows what each speaker is playing, and every app keeps its own volume trim. The room view shows where the sounds are around you, coloured from bass (red) to treble (blue).
+The menu shows what each speaker is playing, and every app keeps its own volume trim and every pair of headphones its own bass and treble. The room view shows where the sounds are around you, coloured from bass (red) to treble (blue).
 
 ![The VibeSurround menu and the room view, close up](docs/panels.png)
+
+## Old games, too
+
+![Soul Blade's intro on the PlayStation, upmixed from stereo to 7.1.4, with the VibeSurround menu and room view open](docs/soulblade.jpg)
+
+*Soul Blade on the PlayStation, running in DuckStation, on the sub-£50 SteelSeries headset. Its stereo soundtrack is upmixed to 7.1.4, and with Game mode on, VibeSurround and the wired headset add just 63 ms of delay.*
+
+> "I've never heard a 30 year old game sound so good."
+
+That was me, playing it with the arranged soundtrack. The snare drum has a clarity I had never heard before, the commentator stays locked in the middle, and the echoes roll away around you.
+
+## Any headphones
+
+The best thing is you are no longer limited to AirPods or Beats. VibeSurround is headphone agnostic and should work with any stereo headphones. I have personally tested it on a £500 pair of AirPods Max (2nd gen) and a sub-£50 SteelSeries Arctis Nova 1 gaming headset: two polar opposites in terms of cost, but both can now convincingly play surround sound.
+
+## What it does with your sound
+
+Multichannel audio from apps such as Apple Music and Apple TV plays as it comes, and whatever it leaves empty is filled in, as a home cinema receiver does. Atmos is left alone, 7.1 gets the heights, and 5.1 and quadraphonic have their surrounds shared between the sides and the rears, and get the heights. Stereo is upmixed to the full 7.1.4, or you can choose Passthrough and leave it alone.
+
+The upmixer is heavily inspired by the matrix-style upmixers built into home cinema receivers. It doesn't just stick a couple of speakers in a virtual room and call it done. It steers the sound frequency by frequency, and picks out the out-of-phase audio too, so song harmonies that would normally just be in both ears now feel like they are wrapping around you, like they do on a real home cinema system. A lot of songs end up sounding like they were mixed in full surround, and then you look and they are just stereo, given room to breathe.
+
+This is not a simple EQ. All the virtual speakers are time aligned and have their own equalisation, and the mix is positioned around you using a proper Head Related Transfer Function (HRTF). That simulates how your ears perceive direction at different frequencies, to give you a real sense of direction and an out-of-head feel.
+
+## A virtual AV receiver
+
+To your Mac, VibeSurround looks like an AV receiver. A player that can pass Dolby through sends it undecoded, and VibeSurround decodes it: Dolby Digital, Dolby Digital Plus and Dolby Digital Plus with Atmos, whose sounds are placed among the twelve speakers. The display at the top of the menu shows what is coming in, as a receiver's does. Players that decode the sound themselves work just as well, and send all twelve channels of an Atmos soundtrack.
+
+**In Apple's TV app, turn passthrough off.** You still get the Atmos soundtrack. With it on, on macOS 27, each time you skip in a film the sound can end up to half a second late.
+
+TrueHD and DTS cannot be decoded here: let the player do it, by turning its passthrough off.
+
+## Make it yours
+
+The default is a 7.1.4 home cinema with the speakers very close to the Dolby recommended layout for Atmos, just with wider front speakers. They are in a small, partially treated room, like a mixing room in a studio. There is just enough reflection and reverb to make you feel that you are in a room with speakers, but not so much that you get echo on movie dialogue or DJs talking.
+
+This is my preference. It isn't yours, and that is why VibeSurround lets you tailor the sound exactly how you want it. Choose a room, place your speakers and configure your AV receiver. If the default HRTF doesn't work for you, and everything sounds lifeless and in your head, choose another: there are five heads to pick from. Tweak and tune to your heart's content, until your content starts giving you goosebumps by how epic it sounds.
+
+## Needs
+
+- A Mac with Apple silicon. Tested on an M5 Pro MacBook Pro with macOS 27; it may work on others from macOS 13, but nobody has tried yet
+- Headphones, wired or Bluetooth, with their own spatial audio turned off
+- Your Mac password once, for the installer
+
+## Installing it
+
+1. Download the `.pkg` from [Releases](https://github.com/Stuey3D/VibeSurround/releases) and open it. It is signed and checked by Apple.
+2. Restart the Mac if the installer asks you to.
+3. Connect your headphones, open VibeSurround from Applications and play something. It lives in the menu bar.
+
+This is experimental free software, which I made for my own ears and am sharing in case you like it too. It comes with no warranty. If something goes wrong, open an [issue](https://github.com/Stuey3D/VibeSurround/issues) and say which Mac, macOS and headphones you have.
+
+## Delay
+
+The menu shows whose delay is whose, for example *63 ms VibeSurround + 144 ms Bluetooth*. Upmixing takes about 43 ms of that, as it has to listen slightly ahead. Video players are told about it and keep the picture in step. For games, turn on Game mode in the menu; wired headphones avoid the Bluetooth part.
+
+## Power
+
+About 0.2 W and 7 % of one processor core while playing, measured on an M5 Pro MacBook Pro with all twelve speakers, the reflections and the room tail on. It sleeps when nothing plays.
+
+## Removing it
+
+Open the menu, choose More, then Uninstall VibeSurround. It takes away the app, the sound card and the settings, keeps your saved rooms if you want, and asks you to restart the Mac.
+
+## How it came about
+
+VibeSurround started off as an experiment to add Spatial Audio to [VibeSDR](https://github.com/Stuey3D/VibeSDR), my software radio app. On macOS, Apple's Spatialise Stereo option wasn't available to use with VibeSDR, and I rather liked how it improved the sound of the lower quality DAB+ radio stations when I used it on iOS. I attempted to get VibeSDR on the Mac to output in a way that would allow the option to be present, but for some reason it caused random audio breakups, which I was not happy with. So I thought I'd add my own, and it is from those experiments that VibeSurround was born.
+
+I fast realised that adding it to VibeSDR itself wasn't going to work: I'd get it sounding great when tuning on the desktop, but then it would sound poor inside VibeSDR. So in the end I decided to build it as a virtual sound card that intercepts the audio, spatialises it and then outputs it, and this is what VibeSurround is today.
+
+It is also heavily inspired by my love of home cinema, which started all the way back in the late 90s with my first Aiwa stereo with Dolby Pro Logic. I blew that up with a bootleg recording of The Prodigy's Breathe, recorded live with mega heavy bass. I replaced it with a Kenwood home cinema system in the early 00s, hooked my PS2 up to it and played Metal Gear Solid 2 in 5.1 (although cutscenes only, the game was Pro Logic). That opening bridge jump in 5.1 is absolutely epic!
+
+Fast forward to today and I have two full 5.1.2 Dolby Atmos systems that I love to play everything through. I always keep the Dolby Surround upmixer enabled, as it gives everything a real sense of space, and gives music a real live feel as the sound hits you from all angles. That is what I have tried to replicate with VibeSurround, and I believe I have achieved that.
 
 ## What is in here
 
 - `tools/vibesurround/`: the menu bar app; `card/` is its sound card (a modified BlackHole, GPL-3.0)
+- `tools/receiver/`: takes the undecoded sound; `openjoc-build.sh` builds the Dolby Atmos decoder
 - `tools/steer/`: the engine, and Settings (the room tuner)
 - `resources/`: the rooms, the head measurements, icons, Info.plists
 - `installer/`: the app installer's scripts
+- `licences/`: other people's licences
 - `VERSION`: version and build number
-- `./build.sh`: builds and signs everything into `build/<version>/`; installs nothing
+- `./build.sh`: builds and signs everything into `build/<version>/`; installs nothing. Needs Xcode, and Rust for the decoder
 
-Before this is public or given out: check the licences of the head measurements (`hrir*.bin`, from SADIE II and KEMAR) and the
-room files, add a licence for the app, sign the installers and notarise.
+## Licence
+
+VibeSurround is free software under the [GNU GPL, version 3](LICENSE), with no warranty. It is not made, approved or supported by Apple or Dolby.
+
+- The sound card is a modified version of [BlackHole](https://github.com/ExistentialAudio/BlackHole) by Existential Audio, GPL-3.0. They did not make this version and do not support it.
+- The Dolby Atmos decoder is [OpenJOC](https://github.com/chyinan/OpenJOC), [Apache License 2.0](licences/OpenJOC.txt), with the small changes in `tools/receiver/openjoc.patch`.
+- The head measurements (`resources/settings/hrir*.bin`) are adapted from the [SADIE II database](https://zenodo.org/records/12092466), University of York, [Apache License 2.0](licences/SADIE-II.txt): made symmetrical left to right, and repacked.

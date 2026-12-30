@@ -117,7 +117,7 @@ final class Live: ObservableObject { static let shared = Live()
   static let PATH = [872.0, 2936.0, 512.0]
   private(set) var ours = 0.0; private var teller = Teller(); var told: Double { teller.told }; @Published var canTell = CA.find(LIVE_UID).map { CA.canTell($0) } ?? true
   /** how many frames ago what is heard now went past, as the menu bar app counts it (Surround.heardLag) */
-  var heardLag: Int { let rt = CA.rate(out); guard rt > 0 else { return 0 }; return Int(core.path(core.mode) + core.solidLate + core.holds * 48 + Double(CA.late(out)) / rt * 48000 - (core.mode == 1 ? core.path(1) - core.path(0) : 0)) }
+  var heardLag: Int { let rt = CA.rate(out); guard rt > 0 else { return 0 }; return Int(core.path(core.mode) + core.solidLate + core.holds * 48 + Double(CA.late(out)) / rt * 48000 - core.written) }
   private func tellDelay() { let rt = CA.rate(out); guard rt > 0 else { return }
     ours = (core.path(core.mode) + core.solidLate + core.fillMs * 48) / 48; let all = (core.path(core.mode) + core.solidLate) / 48 + core.holds + Double(CA.late(out)) / rt * 1000
     if canTell { _ = teller.quiet(card, all, core.quiet) } }
@@ -145,7 +145,7 @@ final class Live: ObservableObject { static let shared = Live()
       if follow() { return }
       let n = seen.filter { $0 }.count
       if CA.uid(CA.defOut) != LIVE_UID { note = "Your Mac is playing to \(CA.name(CA.defOut)). Choose VibeSurround in the Sound menu to hear the changes" }
-      else if n > 0 { note = core.mode == 1 ? "Stereo, upmixed to 7.1.4" : core.mode == 2 ? "Stereo, passthrough" : (seen[8] || seen[9] || seen[10] || seen[11]) ? "7.1.4 multichannel, with heights" : seen[6] || seen[7] ? "7.1 multichannel" : "5.1 multichannel"
+      else if n > 0 { note = core.mode == 1 ? "Stereo, upmixed to 7.1.4" : core.mode == 2 ? "Stereo, passthrough" : (seen[8] || seen[9] || seen[10] || seen[11]) ? "7.1.4 multichannel, with heights" : (seen[6] || seen[7] ? "7.1 multichannel" : "5.1 multichannel") + (core.rearW > 0 ? ", rears and heights upmixed" : core.topW > 0 ? ", heights upmixed" : "")
         let g = over10; over10 = 0; if g > 0.1 { note += String(format: " · TOO LOUD: turn Volume Trim down %.0f", g.rounded(.up)) } } } }
   /** the room follows Steer's settings while it plays */
   private func rebuild(_ e: Engine) { let t0 = Date(); defer { if ProcessInfo.processInfo.environment["STEER_POKE"] != nil, t0.timeIntervalSinceNow < -0.002, let s = core.now { var a: Float = 0; vDSP_svemg(s.r, 1, &a, vDSP_Length(LCH * 2 * LiveSpectra.P * LB)); print(String(format: "rebuild %.0f ms, was playing: filters %.4f tail %.4f fb %.3f ex %d room %@", -t0.timeIntervalSinceNow * 1000, a, s.tail?.g ?? -1, s.tail?.fb[0] ?? 0, s.tail?.ex.count ?? 0, room.map { String(format: "%.0f", 20 * log10(max($0, 1e-4))) }.joined(separator: " "))); fflush(stdout) } }

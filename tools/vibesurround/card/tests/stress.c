@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
   while (now() - t0 < 20000) {
     char name[40]; snprintf(name, sizeof name, "/vsr.s%d.%ld", getpid(), n);
     int f = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0666);
-    ftruncate(f, 4096 + 16384 * 12 * 4);
+    ftruncate(f, 4096 + 16384 * 12 * 4 + (1 << 20));
     CFStringRef s = CFStringCreateWithCString(0, name, kCFStringEncodingUTF8);
     if ((*d)->SetPropertyData(d, 3, getpid(), &a, 0, NULL, 8, &s)) refused++;
     CFRelease(s); close(f); shm_unlink(name);

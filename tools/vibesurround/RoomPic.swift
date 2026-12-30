@@ -36,7 +36,15 @@ final class RoomSense { static let VB = 20, VN = 2048
   /** the loudest thing now, but never lower than about −60 dBFS: silence stays dark */
   var top: Float { max(6, max(spk.max()!, sub)) }
   var words: String { let P = { (d: Float) in powf(10, d / 10) }, f = P(spk[0]) + P(spk[1]), c = P(spk[2]), su = (3..<11).filter { !place.s[$0].top }.reduce(Float(0)) { $0 + P(spk[$1]) }, h = (3..<11).filter { place.s[$0].top }.reduce(Float(0)) { $0 + P(spk[$1]) }
-    guard top > 6 else { return "" }; guard f > 1 else { return "nothing in the fronts" }; let r = { (e: Float) in e < 1 ? "off" : String(format: "%+.0f", 10 * log10f(e / f)) }; return "dB against the fronts:  centre \(r(c)) · surrounds \(r(su)) · heights \(r(h)) · sub \(r(P(sub)))" } }
+    guard top > 6 else { return "" }; let (t, b) = Self.tell([f, c, su, h, P(sub)], base); base = b; return t }
+  private var base = 0
+  /** ★ 12-30 the readout (Stuart, Protect Ya Neck in Atmos: only the heights playing: "nothing in the fronts", then +40). Powers of fronts, centre, surrounds, heights, sub. Against the fronts as long as they are
+   *  playing; once they are 20 dB under the loudest it is against that one, by name, until they are back within 14 (no flicker). The sub is never what it is measured against. was: the one last time */
+  static func tell(_ e: [Float], _ was: Int = 0) -> (String, Int) { let N = ["fronts", "centre", "surrounds", "heights", "sub"], m = (0..<4).max { e[$0] < e[$1] }!, d = { (a: Float, b: Float) in 10 * log10f(max(a, 1e-9) / max(b, 1e-9)) }
+    guard e[m] >= 1 else { return (e[4] >= 1 ? "only the sub is playing" : "", 0) }
+    var b = d(e[m], e[0]) < (was == 0 ? 20 : 14) && e[0] >= 1 ? 0 : m; if b != 0, was != 0, e[was] >= 1, d(e[m], e[was]) < 3 { b = was }   // two as loud as each other: stay with the one it was
+    let o = (0..<5).filter { $0 != b }; if b != 0, o.allSatisfy({ e[$0] < 1 || d(e[b], e[$0]) > 35 }) { return ("only the \(N[b]) \(b == 1 ? "is" : "are") playing", b) }
+    return ("dB against the \(N[b]):  " + o.map { "\(N[$0]) " + (e[$0] < 1 ? "off" : String(format: "%+.0f", d(e[$0], e[b]))) }.joined(separator: " · "), b) } }
 
 final class RoomPic: NSView { let sense: RoomSense; var both = true { didSet { needsLayout = true } }
   private let base = CALayer(), over = CALayer(), glow = [CAGradientLayer(), CAGradientLayer()]; private var sq = [[CALayer]](), halo = [[CALayer]](), dot = [[CALayer]](); private let words = CATextLayer()

@@ -6,6 +6,7 @@ final class VibeUpmix51 {
   /** ★★ 12-22 5.1.2 (Stuart: "5.1.2 its what both of my home systems are and what I'd argue is the majority of home systems")
    *  — 8 channels, which HDMI carries as plain PCM, so the heights reach a receiver's ceiling / up-firing pair. */
   let top2: Bool
+  var topsOnly = false
   var channels: Int { top2 ? 8 : (height ? 12 : 6) }
   private let log2n = vDSP_Length(11)
   private let fft: FFTSetup
@@ -396,15 +397,16 @@ final class VibeUpmix51 {
       var q: Float = 0.25; vDSP_vsmsa(w.t1, 1, &m1, &one, &w.t1, 1, n); vDSP_vclip(w.t1, 1, &q, &one, &w.t1, 1, n); vvsqrtf(&w.t1, w.t1, &cnt)
       for c in 0..<2 { vDSP_vmul(yr[c], 1, w.t1, 1, &yr[c], 1, n); vDSP_vmul(yi[c], 1, w.t1, 1, &yi[c], 1, n) }
     }
-    let used = height ? 8 : 6
-    for c in 0..<used { inverse(yr[c], yi[c], c) }
+    /* ★ 12-30 only what is heard (Stuart: 5.1 at 0.4 W): a surround mix's second upmixer gives its heights and nothing else, and the headphone path's LFE has a gain of 0 */
+    let used = height ? 8 : 6, heard = { (c: Int) in self.topsOnly ? c >= 6 : c != 3 || !self.flat }
+    for c in 0..<used where heard(c) { inverse(yr[c], yi[c], c) }
     // the first H samples are final → out (each channel through its gain and delay), acc moves on
     let nc = outs.count
     let base = out.count
     out.append(contentsOf: repeatElement(0, count: H * nc))
     out.withUnsafeMutableBufferPointer { ob in
       let o0 = ob.baseAddress! + base
-      for j in 0..<nc {
+      for j in 0..<nc where heard(outs[j].src) {
         let o = outs[j]
         acc[o.src].withUnsafeBufferPointer { src in
           dly[j].withUnsafeMutableBufferPointer { d in
@@ -426,7 +428,7 @@ final class VibeUpmix51 {
         }
       }
     }
-    for c in 0..<used {
+    for c in 0..<used where heard(c) {
       acc[c].withUnsafeMutableBufferPointer { p in memmove(p.baseAddress!, p.baseAddress! + H, (N - H) * 4); memset(p.baseAddress! + (N - H), 0, H * 4) }
     }
   }

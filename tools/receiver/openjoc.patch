@@ -1,0 +1,42 @@
+diff --git a/crates/openjoc-emdf/src/lib.rs b/crates/openjoc-emdf/src/lib.rs
+index 2e2ca9d..121cdf8 100644
+--- a/crates/openjoc-emdf/src/lib.rs
++++ b/crates/openjoc-emdf/src/lib.rs
+@@ -577,6 +577,8 @@ fn option_u64_value(value: Option<u64>) -> JocProfileValue {
+ }
+ 
+ fn is_allowed_vendor_deviation(deviation: &JocProfileDeviation) -> bool {
++    // LOCAL PATCH: Dolby's own demos carry a constant OAMD sample offset (1312) and so no frame-aligned fields
++    if deviation.payload_id == OAMD_PAYLOAD_ID && matches!(deviation.field, JocProfileField::SampleOffset | JocProfileField::PayloadFrameAligned | JocProfileField::CreateDuplicate | JocProfileField::RemoveDuplicate) { return true; }
+     matches!(
+         (
+             deviation.payload_id,
+diff --git a/crates/openjoc-oamd/src/object_element.rs b/crates/openjoc-oamd/src/object_element.rs
+index b917133..1e57f7d 100644
+--- a/crates/openjoc-oamd/src/object_element.rs
++++ b/crates/openjoc-oamd/src/object_element.rs
+@@ -253,7 +253,9 @@ fn parse_render_info(
+             let mask = if status == 1 {
+                 0b1111
+             } else {
+-                read_u8(bits, 4)?
++                // LOCAL FIX (12-27): the partial-update mask is position = bit 0 … screen = bit 3 (it was read the other way round:
++                // Dolby's multi-update demos lost sync, "reserved size index 3"; this way every frame of five of them parses)
++                read_u8(bits, 4)?.reverse_bits() >> 4
+             };
+             let mut render = previous.map_or(ObjectRenderInfo::DEFAULT, |update| {
+                 as_current_absolute(update.render)
+diff --git a/crates/openjoc-scene/src/bridge_control.rs b/crates/openjoc-scene/src/bridge_control.rs
+index 7f32e19..b1c3982 100644
+--- a/crates/openjoc-scene/src/bridge_control.rs
++++ b/crates/openjoc-scene/src/bridge_control.rs
+@@ -337,7 +337,8 @@ impl BridgeControlAssembler {
+     /// # Errors
+     /// Returns a timing error if there was no following programme AU for an event.
+     pub fn finish_epoch(&self) -> Result<(), BridgeControlAssemblyError> {
+-        if let Some(block) = self.pending.first() {
++        // LOCAL PATCH (12-27): a last update due after the final sample has nothing to move; do not fail the file (Dolby Horizon)
++        if let Some(block) = self.pending.first().filter(|_| std::env::var_os("OPENJOC_STRICT_END").is_some()) {
+             return Err(BridgeControlAssemblyError::UnsupportedTiming {
+                 sample: 1536 + block.quantum * 32,
+                 frame_samples: 1536,

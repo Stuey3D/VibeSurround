@@ -10,8 +10,9 @@
 #define kShare_Magic 0x56537368u
 #define kShare_Frames 16384u
 #define kShare_Header 4096u
-typedef struct { UInt32 magic, version, frames, channels; _Atomic UInt32 seq; _Atomic UInt32 epoch; Float32 gain; UInt32 pad; Float64 outSample; UInt64 outHost; _Atomic SInt64 end; } SteerShare;
-#define kShare_Bytes (kShare_Header + kShare_Frames * kNumber_Of_Channels * sizeof(Float32))
+typedef struct { UInt32 magic, version, frames, channels; _Atomic UInt32 seq; _Atomic UInt32 epoch; Float32 gain; UInt32 pad; Float64 outSample; UInt64 outHost; _Atomic SInt64 end; _Atomic UInt64 rawEnd; UInt32 rawFormat, rawRate; } SteerShare;	// raw = the undecoded sound, bytes, behind the other
+#define kShare_Bytes (kShare_Header + kShare_Frames * kNumber_Of_Channels * sizeof(Float32) + kRaw_Bytes)
+#define kRaw_Bytes (1u << 20)
 static SteerShare* _Atomic gShare = NULL;
 static volatile SInt32 gShare_Pid = 0;
 
@@ -63,4 +64,13 @@ static inline void Share_Write(Float64 inSample, UInt64 inHost, const Float32* i
 	memcpy(d + (size_t)a * C, inData, (size_t)f * C * sizeof(Float32)); if(f < inFrames) memcpy(d, inData + (size_t)f * C, (size_t)(inFrames - f) * C * sizeof(Float32));
 	atomic_fetch_add_explicit(&h->seq, 1, memory_order_relaxed); atomic_thread_fence(memory_order_release); h->outSample = inSample; h->outHost = inHost; h->gain = inGain; atomic_thread_fence(memory_order_release); atomic_fetch_add_explicit(&h->seq, 1, memory_order_relaxed);
 	atomic_store_explicit(&h->end, s + inFrames, memory_order_release);
+}
+
+//	what a player sends undecoded, as it is. Same rules: no locks, no waiting
+static inline void Share_Raw(const void* inData, UInt32 inBytes, UInt32 inFormat, UInt32 inRate, Float32 inGain)
+{
+	SteerShare* h = atomic_load_explicit(&gShare, memory_order_acquire); if(h == NULL || inBytes == 0 || inBytes > kRaw_Bytes / 2) return;
+	char* d = (char*)h + kShare_Header + (size_t)kShare_Frames * kNumber_Of_Channels * sizeof(Float32); UInt64 e = atomic_load_explicit(&h->rawEnd, memory_order_relaxed); UInt32 a = (UInt32)(e % kRaw_Bytes), f = kRaw_Bytes - a < inBytes ? kRaw_Bytes - a : inBytes;
+	memcpy(d + a, inData, f); if(f < inBytes) memcpy(d, (const char*)inData + f, inBytes - f);
+	h->rawFormat = inFormat; h->rawRate = inRate; h->gain = inGain; atomic_store_explicit(&h->rawEnd, e + inBytes, memory_order_release);
 }

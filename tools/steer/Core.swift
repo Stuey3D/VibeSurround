@@ -45,8 +45,17 @@ enum CA {
   static func isWhole(_ o: AudioObjectID) -> Bool { canWhole(o) && str(o, 0x5357_686C) == "\(getpid())" }
   @discardableResult static func whole(_ o: AudioObjectID, _ on: Bool) -> Bool { guard canWhole(o) else { return false }; var a = addr(0x5357_686C), v = "\(on ? getpid() : -getpid())" as CFString
     return AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), &v) == noErr && isWhole(o) == on }
+  /** ★ 12-30 the card's one stream, and whether a player has set it to undecoded Dolby */
+  static func stream(_ o: AudioObjectID) -> AudioObjectID { get(o, kAudioDevicePropertyStreams, AudioObjectID(0), kAudioObjectPropertyScopeOutput) ?? 0 }
+  /** card 3.0 takes undecoded Dolby: Apple's own name for DD+ with Atmos is among its formats */
+  static func canRaw(_ o: AudioObjectID) -> Bool { let s = stream(o); guard s != 0 else { return false }; var a = addr(kAudioStreamPropertyAvailablePhysicalFormats), n = UInt32(0); guard AudioObjectGetPropertyDataSize(s, &a, 0, nil, &n) == noErr, n > 0 else { return false }
+    var v = [AudioStreamRangedDescription](repeating: AudioStreamRangedDescription(), count: Int(n) / MemoryLayout<AudioStreamRangedDescription>.stride); return AudioObjectGetPropertyData(s, &a, 0, nil, &n, &v) == noErr && v.contains { $0.mFormat.mFormatID == 0x6363_2B33 } }   // 'cc+3'
+  static func isRaw(_ o: AudioObjectID) -> Bool { let s = stream(o); guard s != 0, let f = get(s, kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription()) else { return false }; return f.mFormatID != kAudioFormatLinearPCM && f.mFormatID != 0 }
+  static func unRaw(_ o: AudioObjectID) -> Bool { set(stream(o), kAudioStreamPropertyPhysicalFormat, AudioStreamBasicDescription(mSampleRate: 48000, mFormatID: kAudioFormatLinearPCM, mFormatFlags: 9, mBytesPerPacket: 48, mFramesPerPacket: 1, mBytesPerFrame: 48, mChannelsPerFrame: 12, mBitsPerChannel: 32, mReserved: 0)) }
+  /** our own cards are never headphones (12-30: a test card was taken for them, and the sound went nowhere) */
+  static func isOurs(_ o: AudioObjectID) -> Bool { [LIVE_UID, "SteerSurround_UID", "VibeReceiverTest_UID"].contains(uid(o)) }
   /** Bluetooth or the headphone socket; the Mac's own speakers */
-  static func isHeadphones(_ o: AudioObjectID) -> Bool { guard o != 0, uid(o) != LIVE_UID, channels(o, kAudioObjectPropertyScopeOutput) > 0 else { return false }
+  static func isHeadphones(_ o: AudioObjectID) -> Bool { guard o != 0, !isOurs(o), channels(o, kAudioObjectPropertyScopeOutput) > 0 else { return false }
     let t = get(o, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0; if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return true }
     return t == kAudioDeviceTransportTypeBuiltIn && (get(o, kAudioDevicePropertyDataSource, UInt32(0), kAudioObjectPropertyScopeOutput) ?? 0) == 0x6864_706e }   // 'hdpn'
   /* ★★★ 12-29 OFF = OUT OF THE SOUND MENU (Stuart: "the master off/on should hide it from the MacOS audio menu"): macOS's own way for a card to come and go is its box: given up, the
@@ -62,12 +71,12 @@ enum CA {
       if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(1), sc) }; if m != 0 || can { defOut = s; Thread.sleep(forTimeInterval: 0.15) }; defOut = o; Thread.sleep(forTimeInterval: 0.1); if m == 0 && can { set(s, kAudioDevicePropertyMute, UInt32(0), sc) } } else { defOut = o } }
   static func alive(_ o: AudioObjectID) -> Bool { o != 0 && all().contains(o) && (get(o, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0) != 0 }
   /** ★ 12-27 ONE BUTTON, ONE PASSWORD (Stuart: "well this is a usability nightmare"): no installer window, nothing for Gatekeeper to refuse */
-  static func installCard(_ done: @escaping (Bool) -> Void) { let b = Bundle.main.bundleURL, f = "Install VibeSurround sound card.pkg"   // Settings lives in the app's Resources and uses the app's own: its second copy went stale in 1.37
-    guard let u = [b.appendingPathComponent("Contents/Resources/" + f), b.deletingLastPathComponent().appendingPathComponent(f)].first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { done(false); return }
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); let q = u.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-    p.arguments = ["-e", "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"\(q)\" & \" -target /\" with prompt \"VibeSurround wants to install its sound card.\" with administrator privileges"]
-    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.terminationHandler = { x in DispatchQueue.main.async { done(x.terminationStatus == 0) } }
-    do { try p.run() } catch { done(false) } }
+  static var cardPkg: URL? { let b = Bundle.main.bundleURL, f = "VibeSurround sound card.pkg"; return [b.appendingPathComponent("Contents/Resources/" + f), b.deletingLastPathComponent().appendingPathComponent(f)].first { FileManager.default.fileExists(atPath: $0.path) } }
+  /** the card's file is there but macOS has not loaded it: the Mac needs its restart */
+  static var waiting: Bool { !installed && FileManager.default.fileExists(atPath: "/Library/Audio/Plug-Ins/HAL/SteerSurround.driver") }
+  /** the headphones' own part of that: Bluetooth's radio and buffers, or next to nothing on a wire. What the system adds for our own turn (the buffer) counts as ours */
+  static func own(_ o: AudioObjectID) -> UInt32 { let b = get(o, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 512, l = late(o); return l > b ? l - b : 0 }
+  static func link(_ o: AudioObjectID) -> String { switch get(o, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0 { case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return "Bluetooth"; case kAudioDeviceTransportTypeUSB: return "USB"; case kAudioDeviceTransportTypeAirPlay: return "AirPlay"; case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return "HDMI"; default: return "headphones" } }
   /** how late an output says it is heard, in its own frames */
   static func late(_ o: AudioObjectID) -> UInt32 { let sc = kAudioObjectPropertyScopeOutput; var a = addr(kAudioDevicePropertyStreams, sc), st = AudioObjectID(0), n = UInt32(4)
     let ok = AudioObjectGetPropertyData(o, &a, 0, nil, &n, &st) == noErr && st != 0
@@ -226,8 +235,12 @@ struct UpFeed: Codable { var feed: Int, g: Float, dev: Int, ap: [Int] }
 final class LiveUp { let up = VibeUpmix51(height: false, top2: true, flat: true)
   final class AP { let D: Int, x = buf(512), y = buf(512); init(_ d: Int) { D = d }; deinit { x.deallocate(); y.deallocate() } }
   private let ch: [(feed: Int, g: Float, dev: Int, ap: [AP])], u = buf(LB * 8), v = buf(LB); let o = buf(LCH * LB); private var n = 0
-  init(_ s: [UpFeed]) { ch = s.map { ($0.feed, $0.g, $0.dev, $0.ap.map { AP($0) }) } }
-  deinit { u.deallocate(); v.deallocate(); o.deallocate() }
+  /* 12-30 THE SURROUNDS' OWN UPMIX (Stuart, a helicopter only in the surrounds: no heights at all): a surround mix's front heights come from its fronts, its rear heights from its surrounds */
+  let two: LiveUp?; init(_ s: [UpFeed], second: Bool = true) { ch = s.filter { second || $0.dev >= 8 }.map { ($0.feed, $0.g, $0.dev, $0.ap.map { AP($0) }) }; two = second ? LiveUp(s, second: false) : nil; up.topsOnly = !second; memset(o, 0, LCH * LB * 4) }   // the second: heights only
+  deinit { u.deallocate(); v.deallocate(); o.deallocate(); rb.deallocate() }
+  /** a 5.1 mix's surround as the rear behind it plays it: the same scramble as the upmix's own rear (e: 0 left, 1 right) */
+  private lazy var rs = [6, 7].map { d in ch.first { $0.dev == d }?.ap.map { AP($0.D) } ?? [] }; private let rb = buf(LB); private var rn = [0, 0]
+  func rear(_ e: Int, _ x: UnsafePointer<Float>) -> UnsafePointer<Float> { memcpy(rb, x, LB * 4); let n = rn[e]; for a in rs[e] { for k in 0..<LB { let j = (n + k) & 511, d = (n + k - a.D) & 511, z = -0.5 * rb[k] + a.x[d] + 0.5 * a.y[d]; a.x[j] = rb[k]; a.y[j] = z; rb[k] = z } }; rn[e] = n + LB; return UnsafePointer(rb) }
   func block(_ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>) { up.process(l: l, r: r, frames: LB, dst: u)
     for c in ch { let q = o + c.dev * LB; for k in 0..<LB { q[k] = u[k * 8 + c.feed] * c.g }
       for a in c.ap { let x = a.x, y = a.y, D = a.D; for k in 0..<LB { let j = (n + k) & 511, d = (n + k - D) & 511, z = -0.5 * q[k] + x[d] + 0.5 * y[d]; x[j] = q[k]; y[j] = z; q[k] = z } } }
@@ -263,30 +276,75 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
   /* ★★ 12-27 THE CUSHION GROWS (Stuart: "when I put my airpods back on and resumed the youtube video it was breaking up until i had to quit vibesurround", a
    *  compile running): it ran dry, started again with the same ~48 ms and ran dry again, for good. Each time dry now adds 21 ms (150 at most); two clean
    *  minutes give 5 ms back, so a quiet Mac returns to the short delay. */
+  /** ★ 12-30 undecoded Dolby comes 32 ms at a time: Game mode's short queue would run dry between two packets */
+  var lump = 0.0
+  /* ★★★ 12-30 LIP SYNC, MEASURED WITH CLICKS (Stuart: "need to really scrutinise lip sync"): the card tells players 40 ms more while undecoded, but the sound came out 15-35 ms sooner than told in Game mode,
+   *  55-75 in normal, and crept later for a minute. RAWLUMP is what makes it exactly those 40 ms later than ordinary sound; and it starts there (HALF: the queue swings by half a packet), so nothing creeps. */
+  static let RAWLUMP = 2350.0, HALF = 768.0
+  /** the first packet after silence is in: play from exactly there. Our own silence before it kept its own time, up to 32 ms out of step */
+  func align(_ took: Double) { os_unfair_lock_lock(&lk); alignAt = wr; alignMs = took; os_unfair_lock_unlock(&lk) }
+  private var alignAt = 0, alignMs = 0.0   // alignMs: how long that packet took to decode (the first takes 10 ms, the rest 3)
   private(set) var extra = 0.0; private var clean = 0.0; var fixedCushion = false
   /** how much is meant to be held, in ms: the steady 48 and what shortages added */
-  var holds: Double { (GAME ? 448 : 2304) / 48 + extra / 48 }
+  var holds: Double { (GAME ? 448 : 2304) / 48 + (extra + lump) / 48 }
+  /** ★ 12-30 what a shortage added belongs to those headphones (Stuart: "our delay is 79ms" on a wire: 19 of it came with him from his AirPods). Asked before the sound starts, never during it; the same pair back again keeps its own */
+  private var worn = ""; func wears(_ id: String) -> Double { defer { worn = id }; guard !worn.isEmpty, id != worn, extra > 0 else { return 0 }; let was = extra / 48; extra = 0; clean = 0; return was }
   private func ranDry() { dry += 1; clean = 0; if !fixedCushion && quiet < 20 { extra = GAME ? min(2400, extra + 128) : min(7200, extra + 1024) } }
-  deinit { for p in [hist, xr, xi, ar, ai, t, w, held, ring, tab, inPk, outPk, seenRing, dryL, dryR, roomPk] { p.deallocate() } }
+  deinit { for p in [hist, xr, xi, ar, ai, t, w, held, ring, tab, inPk, outPk, seenRing, dryL, dryR, dryL2, dryR2, roomPk, past, surPk, surNil] { p.deallocate() } }
   init() {   // a Kaiser-windowed sinc, 32 taps, 256 steps between samples
     func i0(_ x: Double) -> Double { var s = 1.0, u = 1.0; for k in 1..<30 { u *= (x / 2 / Double(k)) * (x / 2 / Double(k)); s += u }; return s }
     for p in 0...256 { var sum = 0.0, v = [Double](repeating: 0, count: 32)
       for k in 0..<32 { let x = Double(k - 15) - Double(p) / 256, u = x / 16, c = 0.96; v[k] = abs(u) >= 1 ? 0 : (x == 0 ? c : sin(.pi * c * x) / (.pi * x)) * i0(9 * (1 - u * u).squareRoot()) / i0(9); sum += v[k] }
       for k in 0..<32 { tab[p * 32 + k] = Float(v[k] / sum) } } }
-  private var nextS: LiveSpectra?, nextU: LiveUp?, u: LiveUp?, wt: (Float, Float, Float) = (0, 0, 0), run = 0, dryRun = 0; private(set) var quiet = 1000; private let dryL = buf(LB), dryR = buf(LB)
+  private var nextS: LiveSpectra?, nextU: LiveUp?, u: LiveUp?, wt: (Float, Float, Float) = (0, 0, 0), run = 0, dryRun = 0; private(set) var quiet = 1000; private let dryL = buf(LB), dryR = buf(LB), dryL2 = buf(LB), dryR2 = buf(LB); private var surG: Float = 1
   /* ★★ 12-29 1.33 "AS IT IS" IS THE ORIGINAL (Stuart: "our passthrough sounds flatter and nastier than simply routing the audio directly to the airpods … which is not a fair comparison"):
    *  it was the same sound 9 dB down (the slider's -3 and LIVE_STEREO). Nothing is taken off now, and no slider touches it. */
   func level(_ db: Double, surround: Double? = nil) { vol = liveGain(surround ?? db); volD = 1; volS = Float(pow(10, (db + LIVE_STEREO + LIVE_UP) / 20)) }
   /** ★★★ 12-27 Solid.swift: on = what two neighbours share comes from one speaker between them */
   var solid = false; private let sol = Solid(); private var solW: Float = 0, solRun = 0; var solidLate: Double { mode == 0 && solid && (cur?.n ?? 0) == TCH ? Double(Solid.late) : 0 }
   /** the engine's own delay, in samples: measured with clicks (VS_CLICK) */
-  func path(_ m: Int) -> Double { GAME ? [Double(488 - (cur?.cut ?? 300)), Double(2552 - (cur?.cut ?? 300)), 128][m] : [872.0, 2936.0, 512.0][m] }
+  func path(_ m: Int) -> Double { bare(m) + (m == 0 && tops ? wait : 0) }
+  private func bare(_ m: Int) -> Double { GAME ? [Double(488 - (cur?.cut ?? 300)), Double(2552 - (cur?.cut ?? 300)), 128][m] : [872.0, 2936.0, 512.0][m] }
+  /** how much of that has passed before the room picture's copy (seenRing) is written */
+  var written: Double { mode == 1 ? bare(1) - bare(0) : mode == 0 && tops ? wait : 0 }
+  /* ★★★ 12-30 WHAT A 5.1 OR 7.1 MIX LEAVES EMPTY (Stuart: "5.1 should get heights and the extra surrounds upmixed into the output like a real home cinema system would do and like steer did").
+   *  As Steer did it with his files (12-25/26): the heights are what our upmix makes of the mix's own L and R; a 5.1's surrounds are shared with the rears, 3 dB down each, the rears scrambled.
+   *  The rest stays the mix's own. The upmix is 2048 samples late, so all surround waits for it, ALWAYS: then nothing jumps as they come or go. A mix with its own never gets ours: they come in
+   *  only after 8 s of surround with those speakers silent, and leave at the first sound of real ones. Real heights = an Atmos mix: all of it is left alone.
+   *  "also quadraphonic too, basically anything you feed it should output as 7.1.4": quad = the same, its front pair left as mixed (as Steer did). A centre made for it was tried: 3–4 dB brighter
+   *  above 2 kHz on Dark Side of the Moon, heard as a change of tone when it came in. No surrounds (3.0) = the upmix's, after 20 s: a film may open without a sound behind. */
+  /* ★★★ 12-30 A GAME WITH ITS OWN HEIGHTS DOES NOT WAIT (Stuart: "game mode needs to be lowest latency as possible"): nothing of ours is added to it, so all twelve go straight out, 43 ms less.
+   *  ALL TWELVE ALWAYS TOGETHER: 5.1 and 7.1 with our heights late behind them was tried for an hour and taken out unheard (Stuart: "hesitant to add extra delay to the speakers especially as we spent
+   *  so long getting them tight and singing together"). Never for music (no picture) nor films (told the delay, they hold the picture). Real heights once heard: over in 20 ms, and it stays so
+   *  until one of our own speakers is wanted again. */
+  static let WAIT = 2048; var quick = false; private var quickF: Float = 0; private(set) var direct = false; private var wait: Double { direct ? 0 : Double(Self.WAIT) }; var tops = ProcessInfo.processInfo.environment["VS_NOTOPS"] == nil
+  struct Fill { var own = false, alone = 0; var w: Float = 0
+    mutating func next(_ pk: Float, _ more: Bool, _ on: Bool, _ playing: Bool, _ new: Bool, _ secs: Int = 8, hold: Bool = false, lim: Float = 3e-5) { if !on { own = false; alone = 0; w = 0; return }; if new { own = false; alone = 0 }   // stereo, or half a minute of nothing: from the start. 2 s of nothing: perhaps another mix, ask again
+      if pk > lim || more { own = true }; if own || hold { alone = 0; w = max(0, w - Float(LB) / 12000); return }; if playing { alone += LB }; if alone >= secs * 48000 { w = min(1, w + Float(LB) / 96000) } } }
+  private let past = buf(LCH * 4096); private var pastPos = 0, upOn = false; private(set) var fillT = Fill(), fillR = Fill(), fillS = Fill(), fillM = Fill(); var topW: Float { fillT.w }; var rearW: Float { fillR.w }; var sideW: Float { max(fillM.w, fillS.w) }
+  /* 12-30 ATMOS IS NEVER FILLED (Stuart: "in some cases the heights wont have anything until very specific parts of the song"): Apple's decoder leaves a trace in heights that sound empty (My Way: -76 to -94 dB),
+   *  a 5.1 or quad file leaves exactly nothing: any trace = Atmos. Not always there (10 s of true nothing in a quiet part).
+   *  Apple Music has plain 5.1 as well (Stankonia, his find: rears and heights all exactly nothing), so there anything in the REARS is also taken for Atmos, and half a minute of nothing in all six asks
+   *  again: the next song of a playlist may be a 5.1. */
+  struct AtmosEar { private(set) var held = false; private var none = 0
+    /** true = ask everything again */
+    mutating func next(_ music: Bool, _ top: Float, _ rear: Float, _ playing: Bool, _ new: Bool) -> Bool { if !music { held = false; none = 0; return new }; if rear > 1e-7 { held = true }
+      none = max(top, rear) > 1e-7 ? 0 : playing ? none + LB : none; if new || none >= 30 * 48000 { held = false; none = 0; return true }; return false } }
+  private var ear = AtmosEar()
+  /** ★★★ 12-30 what the source SAYS it is (Input.kind): 1 Atmos: nothing is ever added · 2 only the channels it has: the rest is filled at once · 0, 3: listen, as before */
+  var told = 0; private var toldWas = 0
+  var atmosApp = false
   var canSolid: Bool { (next?.n ?? TCH) == TCH }   // an older room file has no speakers between
   private func solidBlock(_ s: LiveSpectra?) { let want: Float = solid && mode == 0 && s?.n == TCH ? 1 : 0; if want == 0 && solW == 0 { solRun = 0; return }
     if solRun == 0 { sol.reset() }; solRun += 1; let o = sol.block(hist + LB, Self.N), to: Float = want == 1 && solRun < 4 ? 0 : want, f = solW; solW = to   // its first blocks are not whole yet
     for c in 0..<TCH { let h = hist + c * Self.N + LB, q = o + c * LB; for k in 0..<LB { let g = f + (to - f) * Float(k) / Float(LB); h[k] = (c < LCH ? h[k] * (1 - g) : 0) + q[k] * g } }
     if to == 0 && want == 0 { solFlush = Self.P + 1 } }
   private var solFlush = 0
+  /* 12-30 for the log, figures only: over 10 s of surround, how loud each channel was and how often it was EXACTLY nothing (never written) rather than very quiet (Stuart: an Atmos song whose
+   *  heights play only at one moment, and one with no front heights at all: neither may be taken for a 5.1) */
+  let surPk = buf(LCH), surNil = buf(LCH); private(set) var surN = 0
+  func surTake() -> String? { guard surN * LB >= 480000 else { return nil }; let n = ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb", "Ltf", "Rtf", "Ltr", "Rtr"], k = Float(surN); defer { for c in 0..<LCH { surPk[c] = 0; surNil[c] = 0 }; surN = 0 }
+    return (0..<LCH).map { c in surPk[c] == 0 ? "\(n[c]) NOTHING" : String(format: "%@ %.0f%@", n[c], 20 * log10f(surPk[c]), surNil[c] > 0 ? String(format: " (nothing %.0f %%)", 100 * surNil[c] / k) : "") }.joined(separator: " · ") }
   var stereoUp = true; private(set) var mode = 0        // 0 the source's own channels · 1 stereo upmixed · 2 stereo as it is
   var volS: Float = 1, volD: Float = 1
   func set(_ s: LiveSpectra, _ st: LiveSpectra? = nil, _ up: LiveUp? = nil) { os_unfair_lock_lock(&lk); let old = (next, nextS, nextU); next = s; nextS = st; if let up { nextU = up }; os_unfair_lock_unlock(&lk); _ = old }
@@ -312,20 +370,38 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
   private func watchLevel() { eN += LB; guard eN >= 4800 else { return }; let i = eIn / Float(eN), o = eOut / Float(eN); eIn = 0; eOut = 0; eN = 0; eHold = max(0, eHold - 1)
     if o < 1e-7 { return }; if eRun >= 5, eHold == 0, o > 0.01, o > 10 * avOut { let d = { (x: Float) in 10 * log10f(max(x, 1e-12)) }; burst = Burst(inDB: d(i), inWas: d(avIn), outDB: d(o), outWas: d(avOut), mode: mode, gain: inGain); eHold = 50 }
     eRun += 1; let k: Float = eRun < 30 ? 1 / Float(eRun) : 1 / 30; avIn += (i - avIn) * k; avOut += (o - avOut) * k }
-  private func source() { let N = Self.N; var f: Float = 0, m: Float = 0, a: Float = 0
-    for c in 0..<LCH { vDSP_maxmgv(hist + c * N + LB, 1, &a, vDSP_Length(LB)); if c < 2 { f = max(f, a) } else { m = max(m, a) } }
+  private func source() { let N = Self.N; var f: Float = 0, m: Float = 0, a: Float = 0, top: Float = 0, rear: Float = 0, side: Float = 0
+    for c in 0..<LCH { vDSP_maxmgv(hist + c * N + LB, 1, &a, vDSP_Length(LB)); if c < 2 { f = max(f, a) } else { m = max(m, a) }; if c > 7 { top = max(top, a) } else if c > 5 { rear = max(rear, a) } else if c > 3 { side = max(side, a) } }
+    if mode == 0 && quiet == 0 { surN += 1; for c in 0..<LCH { vDSP_maxmgv(hist + c * N + LB, 1, &a, vDSP_Length(LB)); if a == 0 { surNil[c] += 1 } else if a > surPk[c] { surPk[c] = a } } }
     let was = mode; for c in 0..<2 { var e: Float = 0; vDSP_svesq(hist + c * N + LB, 1, &e, vDSP_Length(LB)); eIn += e }
     trace = m > 1e-5 ? trace + 1 : 0; if mode != 0, m > 1e-5, m < 0.01 * f, trace * LB < 12000 { m = 0 }   // a trace, not a surround mix
-    sub += 1; let whole = sub % BK == 0; if m > 1e-5 { mode = 0; run = 0 } else if f > 1e-5 { if whole { run += 1 }; if mode != 0 || quiet >= 20 || run > 280 { mode = stereoUp && u != nil ? 1 : 2 } }   // surround → stereo only after a pause between songs, or 3 s of nothing but L and R
+    sub += 1; let whole = sub % BK == 0; if m > 1e-5 || (told == 1 || told == 2) && f > 1e-5 { mode = 0; run = 0 } else if f > 1e-5 { if whole { run += 1 }; if mode != 0 || quiet >= 20 || run > 280 || told == 3 { mode = stereoUp && u != nil ? 1 : 2 } }   // surround → stereo only after a pause between songs, or 3 s of nothing but L and R
     if m > 1e-5 || f > 1e-5 { quiet = 0 } else if whole { quiet += 1 }
     if mode != was, quiet < 20 { flip = (was, mode, f, m); flips += 1 }
-    if mode == 1 && was != 1 && wt.1 == 0 { u?.up.reset() }
+    let tw = topW, rw = rearW, sw = fillS.w, on = tops && u != nil && mode == 0 && quiet < 2800; let mw = fillM.w; let new = ear.next(atmosApp, top, rear, quiet == 0, quiet >= 188) || told != toldWas, hold = told == 1 || told != 2 && ear.held, secs = told == 2 ? 0 : 8; toldWas = told; fillT.next(top, false, on, quiet == 0, new, secs, hold: hold, lim: 1e-7); fillR.next(rear, told == 2 ? false : fillT.own, on, quiet == 0, new, secs, hold: hold); fillS.next(side, fillT.own || fillR.own, on, quiet == 0, new, 20, hold: hold)
+    fillM.next(side, fillT.own, on, quiet == 0, new, hold: hold || !fillR.own)   // surrounds sent to the rears with nothing at the sides (VLC does that with quad): the sides get their share
+    let work = mode == 1 || wt.1 > 0 || (on && !fillT.own && quiet <= 200)
+    if work && !upOn { u?.up.reset(); u?.two?.up.reset() }; upOn = mode == 1 || (on && !fillT.own)
     let to: (Float, Float, Float) = (mode == 0 ? 1 : 0, mode == 1 ? 1 : 0, mode == 2 ? 1 : 0), w = wt; wt = to; dryRun = mode == 2 ? dryRun + 1 : 0
     let l = hist + LB, r = hist + N + LB, st = Float(1) / Float(LB)
     for k in 0..<LB { let g = w.2 + (to.2 - w.2) * Float(k) * st; dryL[k] = l[k] * g; dryR[k] = r[k] * g }
-    if w.1 > 0 || to.1 > 0, let u { u.block(l, r)
+    if work, let u { u.block(l, r) }
+    if on && !fillT.own && quiet <= 200, let q = u?.two { let to: Float = fillR.own && fillM.own ? 0.7071 : 1, g0 = surG; surG += max(-Float(LB) / 96000, min(Float(LB) / 96000, to - surG))   // sides and rears both real: together as loud as one pair
+      for k in 0..<LB { let g = g0 + (surG - g0) * Float(k) * st; dryL2[k] = (hist[4 * N + LB + k] + hist[6 * N + LB + k]) * g; dryR2[k] = (hist[5 * N + LB + k] + hist[7 * N + LB + k]) * g }; q.block(dryL2, dryR2) }
+    if !quick || mode != 0 || fillT.w > 0 || fillR.w > 0 || fillS.w > 0 || fillM.w > 0 { direct = false } else if fillT.own { direct = true }
+    if tops { let f0 = quickF, f1: Float = direct ? min(1, f0 + Float(LB) / 960) : max(0, f0 - Float(LB) / 960); quickF = f1
+      for c in 0..<LCH { let h = hist + c * N + LB, z = past + c * 4096
+        if f0 == 0 && f1 == 0 { for k in 0..<LB { let j = (pastPos + k) & 4095, v = h[k]; h[k] = z[(j - Self.WAIT) & 4095]; z[j] = v } }
+        else { for k in 0..<LB { let j = (pastPos + k) & 4095, v = h[k], f = f0 + (f1 - f0) * Float(k) * st; h[k] = f == 1 ? v : z[(j - Self.WAIT) & 4095] * (1 - f) + v * f; z[j] = v } } }; pastPos = (pastPos + LB) & 4095 }
+    if w.1 > 0 || to.1 > 0, let u {
       for c in 0..<LCH { let h = hist + c * N + LB, q = u.o + c * LB; for k in 0..<LB { let t = Float(k) * st; h[k] = h[k] * (w.0 + (to.0 - w.0) * t) + q[k] * (w.1 + (to.1 - w.1) * t); seenRing[c * 32768 + ((seenPos - LB + k) & 32767)] = h[k] * (to.1 > 0 ? 0.447 : 1) } } }
-    else if w.0 != 1 || to.0 != 1 { for c in 0..<LCH { let h = hist + c * N + LB; for k in 0..<LB { h[k] *= w.0 + (to.0 - w.0) * Float(k) * st } } } }
+    else if w.0 != 1 || to.0 != 1 { for c in 0..<LCH { let h = hist + c * N + LB; for k in 0..<LB { h[k] *= w.0 + (to.0 - w.0) * Float(k) * st } } }
+    if tw > 0 || topW > 0, let u, let v = u.two { for c in 8..<LCH { let h = hist + c * N + LB, q = u.o + c * LB, z = v.o + c * LB, m: Float = c < 10 ? 1 : sw; for k in 0..<LB { let t = Float(k) * st; h[k] += 0.447 * (q[k] * m + z[k] * (1 - m)) * (tw + (topW - tw) * t) * (w.0 + (to.0 - w.0) * t) } } }   // 0.447: the upmix's level is a stereo song's (upFeeds)
+    if tops && mode == 0, !fillT.own || rw > 0 || mw > 0, let u { let m = mw > 0 || fillM.w > 0, w0 = m ? mw : rw, w1 = m ? fillM.w : rearW   // one of the two at a time: each needs the other's speakers empty
+      for e in 0..<2 { let sd = hist + (4 + e) * N + LB, bk = hist + (6 + e) * N + LB, a = m ? bk : sd, b = m ? sd : bk, q = u.rear(e, a); if w0 > 0 || w1 > 0 { for k in 0..<LB { let g = w0 + (w1 - w0) * Float(k) * st; b[k] += q[k] * 0.7071 * g; a[k] *= 1 - 0.2929 * g } } } }
+    if sw > 0 || fillS.w > 0, let u { let d = 0.447 * st * (fillS.w - sw)
+      for c in 4..<8 { let h = hist + c * N + LB, q = u.o + c * LB; for k in 0..<LB { h[k] += q[k] * (0.447 * sw + Float(k) * d) } } }
+    if tops && mode == 0 { for c in 0..<LCH { let h = hist + c * N + LB; for k in 0..<LB { seenRing[c * 32768 + ((seenPos - LB + k) & 32767)] = h[k] } } } }
   private func conv(_ s: LiveSpectra, _ e: Int, _ out: UnsafeMutablePointer<Float>) { let P = Self.P, n = vDSP_Length(LB), nc = min(s.n, wide)
     memset(ar, 0, LB * 4); memset(ai, 0, LB * 4); var acc = DSPSplitComplex(realp: ar, imagp: ai), dc: Float = 0, ny: Float = 0
     for c in 0..<nc { for p in 0..<P { let xo = (c * P + (slot + p) % P) * LB, ho = ((c * 2 + e) * P + p) * LB
@@ -364,11 +440,13 @@ final class LiveCore {   // no allocation, no lock held while computing: called 
     os_unfair_lock_lock(&lk); wr = w0 + LB; os_unfair_lock_unlock(&lk) }
   /** frames for the headphones, at THEIR rate; l/r written every `stride` */
   func pull(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ stride: Int, _ frames: Int, _ outRate: Double) { pulled += frames
-    os_unfair_lock_lock(&lk); let have = wr; os_unfair_lock_unlock(&lk)
-    let base = 48000 / outRate, target = (GAME ? 256 : 1536) + 1.5 * Double(frames) * base + extra, full = Double(have) - rd
-    if primed && full > target + (GAME ? 1440 : 9600) { primed = false; jumps += 1 }
-    if !primed { if Double(have) < target + 64 || (have == lastHave) { for i in 0..<frames { l[i * stride] = 0; r[i * stride] = 0 }; lastHave = have; return }
-      primed = true; rd = Double(have) - target; avg = target }
+    os_unfair_lock_lock(&lk); let have = wr, al = alignAt; alignAt = 0; os_unfair_lock_unlock(&lk)
+    let base = 48000 / outRate, target = (GAME ? 256 : 1536) + 1.5 * Double(frames) * base + extra + lump, full = Double(have) - rd
+    if primed && full > target + (GAME && lump == 0 ? 1440 : 9600) { primed = false; jumps += 1 }
+    let top = target + (lump > 0 ? Self.HALF : 0)
+    if al > 0, Double(al) > top + 64 { primed = true; rd = min(Double(al) - 512, Double(al) - top + alignMs * 48); avg = target }
+    if !primed { if Double(have) < top + 64 || (have == lastHave) { for i in 0..<frames { l[i * stride] = 0; r[i * stride] = 0 }; lastHave = have; return }
+      primed = true; rd = Double(have) - top; avg = target }
     lastHave = have; clean += Double(frames) / outRate; if extra > 0 && clean > 120 { clean = 0; extra = max(0, extra - 240) }
     avg += ((Double(have) - rd) - avg) * (GAME ? 0.005 : 0.02); adj = max(-0.0015, min(0.0015, (avg - target) / target * 0.002)); fillMs = avg / 48
     let step = still ? base : base * (1 + adj)
@@ -423,17 +501,24 @@ enum Rooms { static let DEF = "Default", UNS = "Unsaved changes"
 /* ★★★ 12-29 1.37 NOTHING IS RECORDED (Stuart: "the mic icon itself is annoying ... plus it also hides if an app is genuinely sneakily trying to use the mic"): card 2.0 has no input. It writes
  *  the sound into memory we made and named to it; the card gives it only to programs signed by us. Layout = SteerShare.h in the card: change both or neither. An older card (its input still
  *  there) is read as before. Reading starts where its input stood, two buffers behind what the players write, and then goes on without a break: the same sound, the same delay. */
-final class CardFeed { static let F = 16384, HEAD = 4096
+final class CardFeed { static let F = 16384, HEAD = 4096, RAW = 1 << 20
   private let p: UnsafeMutableRawPointer, ch: Int, bytes: Int, buf: UnsafeMutablePointer<Float>, card: AudioObjectID; private var at: Int64 = 0, on = false, epoch: UInt32 = 0; private(set) var jumps = 0, late = 0
   static func can(_ o: AudioObjectID) -> Bool { var a = CA.addr(0x5353_6872); return o != 0 && AudioObjectHasProperty(o, &a) }   // 'SShr'
   static func owner(_ o: AudioObjectID) -> Int32 { var a = CA.addr(0x5353_6872), n = UInt32(MemoryLayout<CFString?>.size); var v: Unmanaged<CFString>? = nil; guard AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v) == noErr, let s = v?.takeRetainedValue() else { return 0 }; return Int32(s as String) ?? 0 }
   static func name(_ o: AudioObjectID, _ s: String) -> OSStatus { var a = CA.addr(0x5353_6872), v = s as CFString; return withUnsafeMutablePointer(to: &v) { AudioObjectSetPropertyData(o, &a, 0, nil, UInt32(MemoryLayout<CFString>.size), $0) } }
   /** the memory: made by us, named to the card, and the name taken away again at once so nobody else can open it */
-  init?(_ card: AudioObjectID, _ ch: Int = 12, give: ((String) -> OSStatus)? = nil) { self.ch = ch; self.card = card; bytes = Self.HEAD + Self.F * ch * 4; let nm = "/vsr." + String(UInt64.random(in: .min ... .max), radix: 36)
+  init?(_ card: AudioObjectID, _ ch: Int = 12, give: ((String) -> OSStatus)? = nil) { self.ch = ch; self.card = card; bytes = Self.HEAD + Self.F * ch * 4 + Self.RAW; let nm = "/vsr." + String(UInt64.random(in: .min ... .max), radix: 36)
     let um = umask(0); let fd = vsShmOpen(nm, O_RDWR | O_CREAT | O_EXCL, 0o666); umask(um); guard fd >= 0 else { return nil }; defer { close(fd); shm_unlink(nm) }
     guard ftruncate(fd, off_t(bytes)) == 0, let m = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), m != MAP_FAILED else { return nil }; p = m; buf = .allocate(capacity: 8192 * ch); buf.initialize(repeating: 0, count: 8192 * ch)
     let e = give?(nm) ?? Self.name(card, nm); guard e == noErr, p.load(as: UInt32.self) == 0x5653_7368, Int(p.load(fromByteOffset: 12, as: UInt32.self)) == ch, Int(p.load(fromByteOffset: 8, as: UInt32.self)) == Self.F else { return nil } }   // deinit gives the memory back
   deinit { munmap(p, bytes); buf.deallocate() }
+  /* ★ 12-30 the undecoded side (SteerShare.h: rawEnd, rawFormat, rawRate, then 1 MB of bytes behind the sound) */
+  private var rawAt: UInt64 = 0, rawKind: UInt32 = 0; var rawEnd: UInt64 { p.load(fromByteOffset: 56, as: UInt64.self) }; var rawGain: Float { p.load(fromByteOffset: 24, as: Float.self) }
+  var rawBase: UInt64 = 0   // where the last one ended: never play its tail again
+  func rawStart() { let e = rawEnd; rawAt = max(rawBase, e > 49152 ? e - 49152 : 0); rawKind = p.load(fromByteOffset: 64, as: UInt32.self) }   // the packets that came while we were getting ready
+  /** whatever is new, in one or two pieces; true = some was missed or the format changed: begin afresh; nil = nothing new */
+  func raw(_ go: (UnsafePointer<UInt8>, Int) -> Void) -> Bool? { let e = rawEnd; OSMemoryBarrier(); guard e != rawAt else { return nil }; let k = p.load(fromByteOffset: 64, as: UInt32.self); if e < rawAt || e - rawAt > UInt64(Self.RAW * 3 / 4) || k != rawKind { rawAt = e; rawKind = k; return true }
+    let b = (p + Self.HEAD + Self.F * ch * 4).assumingMemoryBound(to: UInt8.self), n = Int(e - rawAt), a = Int(rawAt % UInt64(Self.RAW)), f = min(n, Self.RAW - a); go(b + a, f); if f < n { go(b, n - f) }; rawAt = e; return false }
   private static let perFrame = AudioGetHostClockFrequency() / 48000
   /** the sound's own thread: the next n frames; `out` = when this turn's output is due */
   func next(_ n: Int, _ out: UInt64) -> UnsafePointer<Float> { let N = min(n, 8192), zero = { () -> UnsafePointer<Float> in memset(self.buf, 0, N * self.ch * 4); return UnsafePointer(self.buf) }
@@ -521,7 +606,12 @@ final class WhoPlays { static let MUSIC = "com.apple.Music", APP = "net.vibesdr.
   static func face(_ b: String) -> String { if b.hasPrefix("com.apple.WebKit") { return "com.apple.Safari" }; if b == "org.mozilla.plugincontainer" { return "org.mozilla.firefox" }; if let r = b.range(of: ".helper") { return String(b[..<r.lowerBound]) }; return b }
   /** the one that has just begun; else the same as before while it goes on; else whoever is left */
   static func choose(_ now: [String], _ was: [String], _ cur: String) -> String { now.first { !was.contains($0) } ?? (now.contains(cur) ? cur : now.first ?? cur) }
-  private(set) var id: String; private var was: [String] = [], faces: [Int32: String] = [:]
+  /** ★ 12-30 what holds its picture for us, or has none: everything else that plays is taken for a game (Steam, CrossOver and the like have no name we could know) */
+  static let WATCHED = ["com.apple.Music", "com.apple.TV", "com.apple.QuickTimePlayerX", "com.apple.podcasts", "com.apple.finder", "com.apple.Photos", "com.apple.FinalCut", "com.apple.logic10", "com.spotify.client", "org.videolan.vlc", "com.colliderli.iina", "io.mpv", "com.firecore.infuse", "tv.plex.", "com.plexapp.", "com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.", "com.brave.Browser", "company.thebrowser.", "com.operasoftware.", "com.vivaldi.", "com.netflix.", "com.amazon.aiv", "com.disney.", "com.tidal.", "com.vibesdr.", "net.vibesdr."]
+  static func game(_ id: String) -> Bool { !WATCHED.contains { id.hasPrefix($0) } }
+  /** only games are playing: one film or song among them and nothing is hurried */
+  private(set) var games = false
+  private(set) var id: String; private(set) var music = false   /* Apple Music is playing now (its surround is Atmos) */; private var was: [String] = [], faces: [Int32: String] = [:]
   init(_ id: String) { self.id = id }
   static func name(_ id: String) -> String { NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id }
   private static func list(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ sc: AudioObjectPropertyScope) -> [AudioObjectID] { var a = AudioObjectPropertyAddress(mSelector: s, mScope: sc, mElement: 0), n: UInt32 = 0
@@ -532,4 +622,4 @@ final class WhoPlays { static let MUSIC = "com.apple.Music", APP = "net.vibesdr.
       let pid = CA.get(p, kAudioProcessPropertyPID, Int32(0)) ?? 0; guard pid > 0, pid != getpid(), Self.list(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput).contains(card) else { continue }
       let f = faces[pid] ?? { let b = Self.face(CA.str(p, kAudioProcessPropertyBundleID)); return !b.isEmpty && !b.hasPrefix("net.vibesdr.") && NSRunningApplication.runningApplications(withBundleIdentifier: b).contains { $0.activationPolicy == .regular } ? b : "" }(); seen[pid] = f
       if !f.isEmpty, !now.contains(f) { now.append(f) } }
-    faces = seen; let n = Self.choose(now, was, id); was = now; guard n != id else { return false }; id = n; return true } }
+    music = now.contains(Self.MUSIC); faces = seen; games = !seen.isEmpty && now.allSatisfy(Self.game); let n = Self.choose(now, was, id); was = now; guard n != id else { return false }; id = n; return true } }

@@ -352,6 +352,29 @@ static const UInt32                 kDevice_SampleRatesSize             = sizeof
 #define                             kBytes_Per_Frame                    (kNumber_Of_Channels * kBytes_Per_Channel)
 #define                             kRing_Buffer_Frame_Size             ((65536 + kLatency_Frame_Size))
 static Float32*                     gRingBuffer = NULL;
+
+//	STEER SURROUND 3.0 (2026-12-30), THE RECEIVER: beside our own 12 channels the card takes the undecoded formats an AV receiver takes, so a player may pass Dolby through.
+//	The bytes go to VibeSurround as they are (Share_Raw), which decodes them. Apple's player looks for its own names for Dolby over HDMI: 'cec3' = DD+, 'cc+3' = DD+ with Atmos.
+static const AudioStreamBasicDescription kRx[] = {
+	{ 48000, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked, kBytes_Per_Frame, 1, kBytes_Per_Frame, kNumber_Of_Channels, 32, 0 },
+	{ 48000, kAudioFormat60958AC3, 76, 4, 1, 4, 2, 16, 0 },		// AC3, DTS (76 = whole numbers, packed, not mixable)
+	{ 192000, kAudioFormat60958AC3, 76, 4, 1, 4, 2, 16, 0 },	// DD+
+	{ 192000, kAudioFormatEnhancedAC3, 76, 4, 1, 4, 2, 16, 0 },
+	{ 192000, 'cec3', 76, 4, 1, 4, 2, 16, 0 },
+	{ 192000, 'cc+3', 76, 4, 1, 4, 2, 16, 0 },
+};
+#define kRxCount ((UInt32)(sizeof(kRx) / sizeof(kRx[0])))
+static volatile UInt32 gRx = 0, gRxWanted = 0;
+//	It need not say it is HDMI: Apple's player passes Dolby through to a virtual card all the same (tried 2026-12-30). As HDMI, macOS drew it as a TV and moved the Mac to worn AirPods when the sound ended.
+#define kRxExtra 1920u	// 40 ms at 48 kHz: RX_LATE in the app
+static UInt32 Rx_Find(const AudioStreamBasicDescription* f) { for(UInt32 i = 0; i < kRxCount; ++i) if(f->mFormatID == kRx[i].mFormatID && f->mSampleRate == kRx[i].mSampleRate && f->mChannelsPerFrame == kRx[i].mChannelsPerFrame) return i; return kRxCount; }
+static UInt32 Rx_ForRate(Float64 r) { return kRx[gRx].mSampleRate == r ? gRx : r == 48000 ? 0 : 2; }
+//	what a player is told: undecoded sound is counted in whole packets, not in samples
+static AudioStreamBasicDescription Rx_Told(UInt32 i)
+{
+	AudioStreamBasicDescription f = kRx[i]; if(f.mFormatID == kAudioFormatLinearPCM) return f;
+	f.mFormatFlags = 12; f.mFramesPerPacket = f.mSampleRate == 48000 ? 1536 : 6144; f.mBytesPerPacket = f.mFramesPerPacket * f.mBytesPerFrame; f.mBytesPerFrame = 0; return f;
+}
 #include "SteerShare.h"
 
 
@@ -419,6 +442,8 @@ static OSStatus        BlackHole_GetControlPropertyData(AudioServerPlugInDriverR
 static OSStatus        BlackHole_SetControlPropertyData(AudioServerPlugInDriverRef inDriver, AudioObjectID inObjectID, pid_t inClientProcessID, const AudioObjectPropertyAddress* inAddress, UInt32 inQualifierDataSize, const void* inQualifierData, UInt32 inDataSize, const void* inData, UInt32* outNumberPropertiesChanged, AudioObjectPropertyAddress outChangedAddresses[2]);
 
 #pragma mark The Interface
+
+
 
 static AudioServerPlugInDriverInterface    gAudioServerPlugInDriverInterface =
 {
@@ -944,7 +969,7 @@ static OSStatus	BlackHole_PerformDeviceConfigurationChange(AudioServerPlugInDriv
             pthread_mutex_lock(&gPlugIn_StateMutex);
             
             //	change the sample rate
-            gDevice_SampleRate = newSampleRate;
+            gDevice_SampleRate = newSampleRate; gRx = kRx[gRxWanted].mSampleRate == newSampleRate ? gRxWanted : Rx_ForRate(newSampleRate); gRxWanted = gRx;
             
             //	recalculate the state that depends on the sample rate
             struct mach_timebase_info theTimeBaseInfo;
@@ -2754,7 +2779,7 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	This property returns the presentation latency of the device. For this,
 			//	device, the value is 0 due to the fact that it always vends silence.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyLatency for the device");
-			*((UInt32*)outData) = inAddress->mScope == kAudioObjectPropertyScopeInput ? 0 : gSteer_Latency;
+			*((UInt32*)outData) = inAddress->mScope == kAudioObjectPropertyScopeInput ? 0 : gRx == 0 ? gSteer_Latency : (UInt32)((gSteer_Latency + kRxExtra) * (kRx[gRx].mSampleRate / 48000.0));	// undecoded: the packet, the decoder; and frames are shorter at 192 kHz
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -3190,7 +3215,7 @@ static OSStatus	BlackHole_GetStreamPropertyDataSize(AudioServerPlugInDriverRef i
 
 		case kAudioStreamPropertyAvailableVirtualFormats:
 		case kAudioStreamPropertyAvailablePhysicalFormats:
-			*outDataSize = kDevice_SampleRatesSize * sizeof(AudioStreamRangedDescription);
+			*outDataSize = kRxCount * sizeof(AudioStreamRangedDescription);
 			break;
 
 		default:
@@ -3303,14 +3328,7 @@ static OSStatus	BlackHole_GetStreamPropertyData(AudioServerPlugInDriverRef inDri
 			//	format has to be the same as the physical format.
 			FailWithAction(inDataSize < sizeof(AudioStreamBasicDescription), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetStreamPropertyData: not enough space for the return value of kAudioStreamPropertyVirtualFormat for the stream");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-            ((AudioStreamBasicDescription*)outData)->mSampleRate = gDevice_SampleRate;
-            ((AudioStreamBasicDescription*)outData)->mFormatID = kAudioFormatLinearPCM;
-            ((AudioStreamBasicDescription*)outData)->mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked;
-            ((AudioStreamBasicDescription*)outData)->mBytesPerPacket = kBytes_Per_Channel * kNumber_Of_Channels;
-            ((AudioStreamBasicDescription*)outData)->mFramesPerPacket = 1;
-            ((AudioStreamBasicDescription*)outData)->mBytesPerFrame = kBytes_Per_Channel * kNumber_Of_Channels;
-            ((AudioStreamBasicDescription*)outData)->mChannelsPerFrame = kNumber_Of_Channels;
-            ((AudioStreamBasicDescription*)outData)->mBitsPerChannel = kBits_Per_Channel;
+			*((AudioStreamBasicDescription*)outData) = Rx_Told(gRx);
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			*outDataSize = sizeof(AudioStreamBasicDescription);
 			break;
@@ -3324,27 +3342,12 @@ static OSStatus	BlackHole_GetStreamPropertyData(AudioServerPlugInDriverRef inDri
 			//	number is allowed to be smaller than the actual size of the list. In such
 			//	case, only that number of items will be returned
 			theNumberItemsToFetch = inDataSize / sizeof(AudioStreamRangedDescription);
-			
-			//	clamp it to the number of items we have
-			if(theNumberItemsToFetch > kDevice_SampleRatesSize)
+			if(theNumberItemsToFetch > kRxCount) { theNumberItemsToFetch = kRxCount; }
+			for(UInt32 i = 0; i < theNumberItemsToFetch; i++)
 			{
-				theNumberItemsToFetch = kDevice_SampleRatesSize;
+				((AudioStreamRangedDescription*)outData)[i].mFormat = Rx_Told(i);
+				((AudioStreamRangedDescription*)outData)[i].mSampleRateRange.mMinimum = ((AudioStreamRangedDescription*)outData)[i].mSampleRateRange.mMaximum = kRx[i].mSampleRate;
 			}
-
-            //	fill out the return array
-            for(UInt32 i = 0; i < theNumberItemsToFetch; i++)
-            {
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mSampleRate = kDevice_SampleRates[i];
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mFormatID = kAudioFormatLinearPCM;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mBytesPerPacket = kBytes_Per_Frame;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mFramesPerPacket = 1;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mBytesPerFrame = kBytes_Per_Frame;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mChannelsPerFrame = kNumber_Of_Channels;
-                ((AudioStreamRangedDescription*)outData)[i].mFormat.mBitsPerChannel = kBits_Per_Channel;
-                ((AudioStreamRangedDescription*)outData)[i].mSampleRateRange.mMinimum = kDevice_SampleRates[i];
-                ((AudioStreamRangedDescription*)outData)[i].mSampleRateRange.mMaximum = kDevice_SampleRates[i];
-            }
 
 			//	report how much we wrote
 			*outDataSize = theNumberItemsToFetch * sizeof(AudioStreamRangedDescription);
@@ -3419,24 +3422,11 @@ static OSStatus	BlackHole_SetStreamPropertyData(AudioServerPlugInDriverRef inDri
 			//	device only supports 2 channel 32 bit float data, the only thing that can
 			//	change is the sample rate.
 			FailWithAction(inDataSize != sizeof(AudioStreamBasicDescription), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_SetStreamPropertyData: wrong size for the data for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mFormatID != kAudioFormatLinearPCM, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported format ID for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mFormatFlags != (kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked), theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported format flags for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mBytesPerPacket != kBytes_Per_Frame, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported bytes per packet for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mFramesPerPacket != 1, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported frames per packet for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mBytesPerFrame != kBytes_Per_Frame, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported bytes per frame for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mChannelsPerFrame != kNumber_Of_Channels, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported channels per frame for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(((const AudioStreamBasicDescription*)inData)->mBitsPerChannel != kBits_Per_Channel, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported bits per channel for kAudioStreamPropertyPhysicalFormat");
-			FailWithAction(!is_valid_sample_rate(((const AudioStreamBasicDescription*)inData)->mSampleRate), theAnswer = kAudioHardwareIllegalOperationError, Done, "BlackHole_SetStreamPropertyData: unsupported sample rate for kAudioStreamPropertyPhysicalFormat");
-			
-			//	If we made it this far, the requested format is something we support, so make sure the sample rate is actually different
-			pthread_mutex_lock(&gPlugIn_StateMutex);
-			theOldSampleRate = gDevice_SampleRate;
-			gDevice_RequestedSampleRate = ((const AudioStreamBasicDescription*)inData)->mSampleRate;
-			pthread_mutex_unlock(&gPlugIn_StateMutex);
-			if(((const AudioStreamBasicDescription*)inData)->mSampleRate != theOldSampleRate)
 			{
-				//	we dispatch this so that the change can happen asynchronously
-				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, ChangeAction_SetSampleRate, NULL); });
+				UInt32 k = Rx_Find((const AudioStreamBasicDescription*)inData);
+				FailWithAction(k >= kRxCount, theAnswer = kAudioDeviceUnsupportedFormatError, Done, "BlackHole_SetStreamPropertyData: unsupported format");
+				pthread_mutex_lock(&gPlugIn_StateMutex); gRxWanted = k; gDevice_RequestedSampleRate = kRx[k].mSampleRate; pthread_mutex_unlock(&gPlugIn_StateMutex);
+				if(k != gRx) { dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, ChangeAction_SetSampleRate, NULL); }); }
 			}
 			break;
 		
@@ -4658,6 +4648,8 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad device ID");
 	FailWithAction((inStreamObjectID != kObjectID_Stream_Input) && (inStreamObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad stream ID");
+
+    if(gRx != 0) { if(inOperationID == kAudioServerPlugInIOOperationWriteMix) { Share_Raw(ioMainBuffer, inIOBufferFrameSize * kRx[gRx].mBytesPerFrame, gRx, (UInt32)kRx[gRx].mSampleRate, gMute_Master_Value ? 0 : (kEnableVolumeControl && gSteer_WholeFor == 0) ? gVolume_Master_Value : 1); } goto Done; }
 
     // Calculate the ring buffer offsets and splits.
     UInt64 mSampleTime = inOperationID == kAudioServerPlugInIOOperationReadInput ? inIOCycleInfo->mInputTime.mSampleTime : inIOCycleInfo->mOutputTime.mSampleTime;
