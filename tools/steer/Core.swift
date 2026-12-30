@@ -513,8 +513,10 @@ func vlog(_ t: String) { let u = Rooms.home.appendingPathComponent("log.txt"), f
  *  10 dB up, Atmos music leaves room. macOS says who plays into our card, without asking for anything (14.2 and later; before that, and for programs without a face, the trim stays as it is).
  *  The menu bar app owns the trims ("trims" in its settings); Settings only reads them, so closing it can never write a film's trim over Music's. */
 final class WhoPlays { static let MUSIC = "com.apple.Music", APP = "net.vibesdr.vibesurround"
+  static let ALL = "*"   // after "Reset all trims": every app without its own is at 0 too, films as well (Stuart 12-30: "a reset button to reset all trims to 0")
   static func first(_ id: String) -> Double { id == MUSIC ? 0 : -8 }
-  static func trim(_ t: [String: Double], _ id: String) -> Double { min(max(t[id] ?? first(id), TRIMS.lowerBound), TRIMS.upperBound) }
+  static func trim(_ t: [String: Double], _ id: String) -> Double { min(max(t[id] ?? t[ALL] ?? first(id), TRIMS.lowerBound), TRIMS.upperBound) }
+  static func stereo(_ t: [String: Double], _ id: String) -> Double { min(max(t[id] ?? 0, TRIMS.lowerBound), TRIMS.upperBound) }
   /** a browser plays through a helper: the app he sees is the one that counts */
   static func face(_ b: String) -> String { if b.hasPrefix("com.apple.WebKit") { return "com.apple.Safari" }; if b == "org.mozilla.plugincontainer" { return "org.mozilla.firefox" }; if let r = b.range(of: ".helper") { return String(b[..<r.lowerBound]) }; return b }
   /** the one that has just begun; else the same as before while it goes on; else whoever is left */

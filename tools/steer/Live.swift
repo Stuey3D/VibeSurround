@@ -22,7 +22,8 @@ final class Live: ObservableObject { static let shared = Live()
   /** once a second: the trim of the app that plays, read from the menu bar app's own (never written here), and gaps in the sound go to the log (12-29: a crackle with Settings open left no trace) */
   private func ask() { let c = core; if c.dry < dryTold || c.jumps < jumpTold { dryTold = 0; jumpTold = 0 }
     if c.dry != dryTold || c.jumps != jumpTold { if c.quiet < 20 || c.jumps != jumpTold { vlog(String(format: "Settings: sound ran dry ×%d, jumped ×%d · %.0f ms held%@", c.dry - dryTold, c.jumps - jumpTold, c.fillMs, GAME ? " · Game mode" : "")) }; dryTold = c.dry; jumpTold = c.jumps }
-    guard c.quiet < 20, let d = UserDefaults(suiteName: WhoPlays.APP) else { return }; _ = who.look(card); let v = WhoPlays.trim(d.dictionary(forKey: "trims") as? [String: Double] ?? [WhoPlays.MUSIC: d.object(forKey: "avol") as? Double ?? 0], who.id); if v != avolDB { avolDB = v } }
+    guard c.quiet < 20, let d = UserDefaults(suiteName: WhoPlays.APP) else { return }; _ = who.look(card); let v = WhoPlays.trim(d.dictionary(forKey: "trims") as? [String: Double] ?? [WhoPlays.MUSIC: d.object(forKey: "avol") as? Double ?? 0], who.id); if v != avolDB { avolDB = v }
+    let w = WhoPlays.stereo(d.dictionary(forKey: "strims") as? [String: Double] ?? [WhoPlays.MUSIC: (d.object(forKey: "vol") as? Double ?? TRIM0) - TRIM0], who.id) + TRIM0; if w != volDB { volDB = w } }
   func lev() { core.level(volDB, surround: avolDB) }
   @Published var solid = UserDefaults.standard.bool(forKey: "live.solid") { didSet { core.solid = solid; UserDefaults.standard.set(solid, forKey: "live.solid") } }
   @Published var shighsDB = UserDefaults.standard.object(forKey: "live.shighs") as? Double ?? 3 { didSet { UserDefaults.standard.set(shighsDB, forKey: "live.shighs"); key = "" } }
