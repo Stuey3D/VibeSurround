@@ -84,6 +84,15 @@ It is also heavily inspired by my love of home cinema, which started all the way
 
 Fast forward to today and I have two full 5.1.2 Dolby Atmos systems that I love to play everything through, including one that surrounds my bed, where all my games consoles are set up. I always keep the Dolby Surround upmixer enabled, as it gives everything a real sense of space, and gives music a real live feel as the sound hits you from all angles. That is what I have tried to replicate with VibeSurround, and I believe I have achieved that.
 
+## How it was tuned
+
+By ear. I have spent the best part of 100 hours listening, tuning and fettling, on two very different pairs of headphones, and scrutinised every tiny detail. This is some of what it was tuned with:
+
+- **Music, in Atmos and stereo:** thrash, nu metal, speed metal, progressive death metal, grunge, pop, old skool hip hop and gangsta rap. Busta Rhymes' *Break Ya Neck* is pretty intense: almost mono, then the big emphasised bits reach out into the room and behind you, and that is from a stereo recording.
+- **Nirvana's Devonshire Mixes of *Nevermind*:** a highlight, and the ones that showed me what still needed work. They are rawer than the finished album, with a lot of boxy room in the recording, and my virtual room was adding to it. I spent a long time balancing the two, so that a real room inside a virtual one doesn't sound overblown.
+- **Atmos films:** above all the Times Square scene in *The Amazing Spider-Man 2*, an incredible and slightly unsettling demo with Electro's inner dialogue swirling around your head. The work there was keeping voices clear and even wherever they are, with no sudden change of tone as they leave the centre.
+- **Games and their soundtracks:** the *NieR Replicant* and *NieR:Automata* soundtracks feel even more epic with sound placed all around you. Gray Fox's death in *Metal Gear Solid* gave me goosebumps, with the huge feel of the room you fight Rex in and Snake screaming "FOX!", and that was from an old 240p YouTube video. *Soul Blade* and *Tekken 3* sounded huge in DuckStation.
+
 ## What is in here
 
 - `tools/vibesurround/`: the menu bar app; `card/` is its sound card (a modified BlackHole, GPL-3.0)
