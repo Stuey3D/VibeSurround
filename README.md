@@ -64,6 +64,8 @@ This is experimental free software, which I made for my own ears and am sharing 
 
 The menu shows whose delay is whose, for example *63 ms VibeSurround + 144 ms Bluetooth*. Upmixing takes about 43 ms of that, as it has to listen slightly ahead. Video players are told about it and keep the picture in step. For games, turn on Game mode in the menu; wired headphones avoid the Bluetooth part.
 
+**Is it good for games?** For most, yes: with Game mode on and wired headphones it adds about 63 ms, and I can't notice it. Turn it off for rhythm games such as Rocksmith, where you play along with what you hear. If a game has its own 3D audio for headphones, use one or the other, not both.
+
 ## Power
 
 About 0.2 W and 7 % of one processor core while playing, measured on an M5 Pro MacBook Pro with all twelve speakers, the reflections and the room tail on. It sleeps when nothing plays.
