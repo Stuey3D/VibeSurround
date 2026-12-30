@@ -22,7 +22,25 @@ That was me, playing it with the arranged soundtrack. The snare drum has a clari
 
 ## Any headphones
 
-The best thing is you are no longer limited to AirPods or Beats. VibeSurround is headphone agnostic and should work with any stereo headphones. I have personally tested it on a £500 pair of AirPods Max (2nd gen) and a sub-£50 SteelSeries Arctis Nova 1 gaming headset: two polar opposites in terms of cost, but both can now convincingly play surround sound.
+The best thing is you are no longer limited to AirPods or Beats. VibeSurround is headphone agnostic and should work with most standard stereo headphones, however they connect. I have personally tested it on two polar opposites:
+
+- **AirPods Max (2nd gen):** £500 high-end consumer Bluetooth headphones
+- **SteelSeries Arctis Nova 1:** a sub-£50 wired gaming headset
+
+With VibeSurround they perform very similarly for room feel and sound positioning. Both feel big and spacious, with that nice ear-tickling subwoofer rumble on heavy bass, such as the lobby scene in *The Matrix*.
+
+To my ears the AirPods edge it for overall clarity, as the SteelSeries have a dip around 4 kHz that is noticeable on some songs. The measurements agree. Both dip there, but the SteelSeries dip starts lower and goes deeper:
+
+| Against RTINGS' target curve | 3 kHz | 4 kHz | 4.5 kHz | 5 kHz | 6 kHz |
+|---|---|---|---|---|---|
+| SteelSeries Arctis Nova 1 | -2 dB | **-11 dB** | **-14 dB** | -10 dB | +2 dB |
+| AirPods Max (1st gen) | -1 dB | -4 dB | -4 dB | **-9 dB** | -4 dB |
+
+*Measured by RTINGS, figures from [AutoEq](https://github.com/jaakkopasanen/AutoEq). The two were measured on different test heads, so compare the shapes, not the exact numbers. I found no open figures for the 2nd gen AirPods Max; [SoundGuys](https://www.soundguys.com/apple-airpods-max-2-vs-airpods-max-should-you-upgrade-155522/) say the same dip around 5 kHz is still there.*
+
+So for stereo I use +5 dB of Treble on the SteelSeries, against the default +3 dB, which is based on my AirPods. VibeSurround remembers it for each pair. If I wasn't comparing the two side by side you wouldn't notice, and after a few minutes of listening you forget about it.
+
+No promises, but I am thinking of adding an EQ alongside Bass and Treble, so you can really dive in and fix things like that dip. For now I am just enjoying how VibeSurround sounds on both.
 
 ## What it does with your sound
 
