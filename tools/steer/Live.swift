@@ -149,7 +149,7 @@ final class Live: ObservableObject { static let shared = Live()
         let g = over10; over10 = 0; if g > 0.1 { note += String(format: " · TOO LOUD: turn Volume Trim down %.0f", g.rounded(.up)) } } } }
   /** the room follows Steer's settings while it plays */
   private func rebuild(_ e: Engine) { let t0 = Date(); defer { if ProcessInfo.processInfo.environment["STEER_POKE"] != nil, t0.timeIntervalSinceNow < -0.002, let s = core.now { var a: Float = 0; vDSP_svemg(s.r, 1, &a, vDSP_Length(LCH * 2 * LiveSpectra.P * LB)); print(String(format: "rebuild %.0f ms, was playing: filters %.4f tail %.4f fb %.3f ex %d room %@", -t0.timeIntervalSinceNow * 1000, a, s.tail?.g ?? -1, s.tail?.fb[0] ?? 0, s.tail?.ex.count ?? 0, room.map { String(format: "%.0f", 20 * log10(max($0, 1e-4))) }.joined(separator: " "))); fflush(stdout) } }
-    if e.ypaoBusy { return }; let t = want() + " \(e.p.version) \(e.centreOff) \(e.lfeOn)"; guard t != key || e.ypaoFIR != ypao else { return }; key = t; ypao = e.ypaoFIR
+    if e.ypaoBusy { return }; let t = want() + " \(e.p.version) \(e.centreOff) \(e.lfeOn) \(e.asked)"; guard t != key || e.ypaoFIR != ypao else { return }; key = t; ypao = e.ypaoFIR
     guard let s = e.liveSpectra() else { note = "This room cannot be played"; return }
     let k = "\(shortScramble) \(e.heightDecor)"; core.set(s, e.liveSpectra(stereo: true), k == upKey ? nil : LiveUp(upFeeds(e.heightDecor))); upKey = k }
   func stop() { guard on else { return }; link.stop(); tm?.invalidate(); tm = nil

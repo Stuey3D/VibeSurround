@@ -647,8 +647,10 @@ final class Engine: ObservableObject {
       if ISH[s] { return base }
       let bm = firMag(base); return designFIRMag((0...256).map { bm[$0] * mm[$0] }) }
   }
+  /** ★★ 12-31 counts every call: a slider's new value reaches the engine only when it is LET GO, after its text has changed, so the live room (Live.rebuild) had already been made again with the OLD value and never took the new one (Stuart: "I dont think the midbass fullness slider is doing anything"; Body, Front air, Sparkle and Height cue too) */
+  var asked = 0
   func manage(on: Bool, fc: Double) {
-    managed = on; xoverHz = fc
+    managed = on; xoverHz = fc; asked += 1
     guard !raw.isEmpty else { return }
     manageGen += 1
     let gen = manageGen, src0 = raw, st0 = st, lay = layout, ownH = ownHeights, cOff = centreOff, cRHz = centreReflHz, mFill = midFill, cSmall = centreSmall, cHz = centreHz, hCue = heightCue, tExH = toneExHeights, yF = ypaoEQ && ypaoFIR.count == NS ? (toneExHeights ? ypaoFIRTone : ypaoFIR) : [], hDec = heightDecor, fAir = frontAirDB, dipF = dipFillDB, dipW = dipFillWide
@@ -1809,8 +1811,9 @@ struct ContentView: View {
     ("All Round", "Speakers that send sound equally in every direction, like a HomePod. Spacious, with more of the room in the sound, but less precise"),
     ("Cone", "Traditional speakers that are more directional and have a noticeable tweeter sweet spot, so they need angling towards your seat more than the other two")]
   static let HEADS = ["KEMAR": "Head and shoulders", "KU100": "Head only", "H3": "Person 1", "H4": "Person 2", "H5": "Person 3"]
+  /** ★★ 12-31 `done` at every step while the sound is live, not only when let go (Stuart: "all sliders need to be able to make changes to the live sound otherwise how does a user dial in the sound"); a loaded file is still made again only at the end */
   func slide<V: BinaryFloatingPoint>(_ t: String, _ v: Binding<V>, _ r: ClosedRange<Double>, _ st: Double, _ f: String, _ tip: String = "", done: (() -> Void)? = nil) -> some View {
-    VStack(alignment: .leading, spacing: 4) { LabeledContent(t) { HStack { Slider(value: Binding(get: { Double(v.wrappedValue) }, set: { v.wrappedValue = V($0) }), in: r, step: st) { ed in if !ed { done?() } }.labelsHidden().accessibilityLabel(t); Text(String(format: f, Double(v.wrappedValue))).monospacedDigit().frame(width: 66, alignment: .trailing) }.frame(width: 290) }; if !tip.isEmpty { why(tip) } } }
+    VStack(alignment: .leading, spacing: 4) { LabeledContent(t) { HStack { Slider(value: Binding(get: { Double(v.wrappedValue) }, set: { v.wrappedValue = V($0) }), in: r, step: st) { ed in if !ed { done?() } }.onChange(of: v.wrappedValue) { _ in if Live.shared.on { done?() } }.labelsHidden().accessibilityLabel(t); Text(String(format: f, Double(v.wrappedValue))).monospacedDigit().frame(width: 66, alignment: .trailing) }.frame(width: 290) }; if !tip.isEmpty { why(tip) } } }
   /** ★ 12-29 what it does AND what it costs, always in sight (Stuart: "things need clear explanations: Room tail gives the speakers an in room feel but adds a slight reverb effect") */
   func why(_ t: String) -> some View { Text(t).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
   func onOff(_ t: String, _ v: Binding<Bool>, _ sub: String = "") -> some View { Toggle(isOn: v) { VStack(alignment: .leading, spacing: 2) { Text(t); if !sub.isEmpty { why(sub) } } } }
